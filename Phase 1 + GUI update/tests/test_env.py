@@ -411,6 +411,32 @@ class ForestFireEnvTests(unittest.TestCase):
             self.env.water_sources[source] = units
             self.assertEqual(self.env.get_state()[5], level)
 
+    def test_settled_water_supply_is_one_bucket_per_source(self):
+        self.assertEqual(config.WATER_SOURCE_INITIAL_UNITS, 3)
+        self.assertEqual(config.BUCKET_CAPACITY_UNITS, 3)
+        self.assertEqual(
+            len(self.env.water_sources)
+            * config.WATER_SOURCE_INITIAL_UNITS,
+            15,
+        )
+
+    def test_nearest_source_ignores_empty_sources(self):
+        empty_source = (1, 1)
+        full_source = (5, 5)
+        self.env.agent_pos = (3, 3)
+        self.env.water_sources = {
+            empty_source: 0,
+            full_source: 3,
+        }
+        state = self.env.get_state()
+        self.assertEqual(state[3], self.env._direction_to(full_source))
+        self.assertEqual(
+            state[4],
+            self.env._distance_bucket(
+                self.env._shortest_distance(self.env.agent_pos, full_source)
+            ),
+        )
+
     def test_hidden_fire_state_only_reports_fires_in_local_view(self):
         with patch.object(config, "FIRE_HIDDEN", True):
             state = self.env.get_state()
@@ -431,19 +457,24 @@ class ForestFireEnvTests(unittest.TestCase):
         self.env._terrain[unreachable_fire] = BURNING
         self.env._fire_data[unreachable_fire] = self.env._fire_data[reachable_fire]
 
-        def distance_to_fire(start, target):
-            return None if target == unreachable_fire else 1
+        real_bfs_info = self.env._bfs_info
+
+        def bfs_without_unreachable_fire():
+            info = real_bfs_info()
+            info.pop(unreachable_fire, None)
+            return info
 
         with patch.object(config, "FIRE_HIDDEN", True):
             with patch.object(
                 self.env,
-                "_shortest_distance",
-                side_effect=distance_to_fire,
+                "_bfs_info",
+                side_effect=bfs_without_unreachable_fire,
             ):
                 state = self.env.get_state()
 
         self.assertIn(3, state[7])
-        self.assertEqual(state[1:3], (1, 1))
+        # the reachable fire is 2 steps away (distance bucket 2), first move east
+        self.assertEqual(state[1:3], (1, 2))
 
     def test_fire_only_episode_ends(self):
         self.env = ForestFireEnv(seed=123, fixed_layout=True, fixed_fire=True)

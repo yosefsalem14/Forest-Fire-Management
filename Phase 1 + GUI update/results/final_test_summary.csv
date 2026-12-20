@@ -1,0 +1,10 @@
+algorithm,training_seed,mean_score,score_sd,mean_saved,saved_sd,mean_steps,episodes
+q_learning,mean_across_5,46.672266,4.810417,0.589786,0.037003,34.79,500
+sarsa,mean_across_5,48.749667,8.866175,0.605767,0.068201,36.174,500
+n_step_sarsa_n3,mean_across_5,53.543202,3.930682,0.642642,0.030236,32.946,500
+n_step_sarsa_n5,mean_across_5,59.643233,5.452746,0.689563,0.041944,28.858,500
+n_step_sarsa_n7,mean_across_5,63.776367,2.835214,0.721357,0.021809,27.302,500
+n_step_sarsa_n10,mean_across_5,68.097135,1.547759,0.754595,0.011906,25.03,500
+n_step_sarsa_n13,mean_across_5,71.354068,3.121521,0.779648,0.024012,23.154,500
+n_step_sarsa_n20,mean_across_5,68.133968,4.335906,0.754878,0.033353,24.16,500
+n_step_sarsa_n30,mean_across_5,67.318434,0.770663,0.748604,0.005927,24.89,500

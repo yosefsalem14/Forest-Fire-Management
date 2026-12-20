@@ -739,7 +739,133 @@ class ForestFireEnv:
             queue.extend((neighbor, first_move) for neighbor in self._neighbors(pos))
         return 4
 
+    def _bfs_info(self):
+        """One breadth-first search from the agent.
+
+        Returns {cell: (walking distance, first move)}. Water and burning cells
+        are reached but not walked through, exactly like the older helpers.
+        """
+        agent = self.agent_pos
+        info = {}
+        queue = deque(
+            (pos, direction, 1)
+            for direction, pos in enumerate(self._neighbors(agent))
+        )
+        while queue:
+            pos, first_move, distance = queue.popleft()
+            if pos == agent or pos in info or not self._in_bounds(pos):
+                continue
+            info[pos] = (distance, first_move)
+            if self._terrain_at(pos) in (WATER, BURNING):
+                continue
+            for neighbor in self._neighbors(pos):
+                queue.append((neighbor, first_move, distance + 1))
+        return info
+
     def get_state(self):
+        info = self._bfs_info()
+        agent = self.agent_pos
+
+        def dist(pos):
+            if pos == agent:
+                return 0
+            entry = info.get(pos)
+            return None if entry is None else entry[0]
+
+        def direction(pos):
+            if pos is None:
+                return 4
+            entry = info.get(pos)
+            return 4 if entry is None else entry[1]
+
+        if config.FIRE_HIDDEN:
+            radius = config.LOCAL_VIEW_RADIUS
+            nearest_fire = None
+            fire_distance = None
+            for pos in self.fire_tiles:
+                if (
+                    abs(pos[0] - agent[0]) <= radius
+                    and abs(pos[1] - agent[1]) <= radius
+                ):
+                    distance = dist(pos)
+                    if distance is not None and (
+                        fire_distance is None or distance < fire_distance
+                    ):
+                        nearest_fire = pos
+                        fire_distance = distance
+        else:
+            nearest_fire = None
+            if self.fire_tiles:
+                nearest_fire = min(
+                    self.fire_tiles,
+                    key=lambda pos: (
+                        dist(pos) if dist(pos) is not None else 1000
+                    ),
+                )
+            fire_distance = (
+                dist(nearest_fire) if nearest_fire is not None else None
+            )
+
+        nearest_source = None
+        source_distance = None
+        known_sources = [
+            pos
+            for pos, units in self.water_sources.items()
+            if units > 0
+        ]
+        if known_sources:
+            known_sources.sort(
+                key=lambda pos: (
+                    dist(pos) if dist(pos) is not None else 1000
+                )
+            )
+            for source_pos in known_sources:
+                distance = dist(source_pos)
+                if distance is not None:
+                    nearest_source = source_pos
+                    source_distance = distance
+                    break
+
+        source_level = 0
+        if nearest_source is not None:
+            units = self.water_sources[nearest_source]
+            if units > 0:
+                source_level = min(3, units // 3 + 1)
+        fire_need = 0
+        if nearest_fire is not None:
+            fire = self._fire_data[nearest_fire]
+            fire_need = (
+                config.YOUNG_FIRE_WATER_UNITS
+                if fire.hit or fire.health > config.INITIAL_FOREST_HEALTH - 50
+                else config.MATURE_FIRE_WATER_UNITS
+            )
+
+        window = []
+        radius = config.LOCAL_VIEW_RADIUS
+        for row_offset in range(-radius, radius + 1):
+            for col_offset in range(-radius, radius + 1):
+                window.append(
+                    self._view_symbol(
+                        (
+                            self.agent_pos[0] + row_offset,
+                            self.agent_pos[1] + col_offset,
+                        )
+                    )
+                )
+
+        return (
+            self.bucket_units,
+            direction(nearest_fire),
+            self._distance_bucket(fire_distance),
+            direction(nearest_source),
+            self._distance_bucket(source_distance),
+            source_level,
+            fire_need,
+            tuple(window),
+            self._fire_tick_remainder,
+        )
+
+    def _get_state_reference(self):
         if config.FIRE_HIDDEN:
             radius = config.LOCAL_VIEW_RADIUS
             observed_fires = [
@@ -765,7 +891,11 @@ class ForestFireEnv:
                 else None
             )
 
-        known_sources = list(self.water_sources)
+        known_sources = [
+            pos
+            for pos, units in self.water_sources.items()
+            if units > 0
+        ]
         nearest_source = None
         source_distance = None
         if known_sources:

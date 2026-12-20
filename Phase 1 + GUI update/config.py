@@ -13,7 +13,7 @@ CARRYING_MOVE_TICK_COST = 1.5
 
 BUCKET_CAPACITY_UNITS = 3
 WATER_UNIT_LITERS = 10
-WATER_SOURCE_INITIAL_UNITS = 10
+WATER_SOURCE_INITIAL_UNITS = 3
 YOUNG_FIRE_WATER_UNITS = 1
 MATURE_FIRE_WATER_UNITS = 2
 
@@ -37,6 +37,18 @@ FIRE_HIDDEN = False
 FIRE_ONLY_CALIBRATION_EPISODES = 1000
 RANDOM_CALIBRATION_EPISODES = 1000
 MAX_EPISODE_ACTIONS_MULTIPLIER = 10
+
+# Fire-spread seed splits prevent training data from appearing in validation
+# or test episodes. The default test set contains seeds 1000 through 1099.
+# Each training seed gets its own pool of fire seeds. All pools stay outside
+# validation (500–999) and test (1000–1499).
+TRAINING_FIRE_SEEDS = tuple(range(10000, 11000))  # Backward-compatible default
+TRAINING_FIRE_POOLS = tuple(
+    tuple(range(10000 + seed * 1000, 11000 + seed * 1000))
+    for seed in range(5)
+)
+VALIDATION_FIRE_SEEDS = tuple(range(500, 1000))
+TEST_FIRE_SEEDS = tuple(range(1000, 1500))
 
 FIXED_FIRE_POSITION = (5, 5)
 FIXED_AGENT_POSITION = (0, 0)

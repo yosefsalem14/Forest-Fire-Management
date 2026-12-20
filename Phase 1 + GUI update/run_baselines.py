@@ -39,10 +39,11 @@ def main(n):
     env = ForestFireEnv(seed=config.DEFAULT_MAP_SEED)
     rng = random.Random(12345)
     rows = []
+    test_seeds = config.TEST_FIRE_SEEDS[:n]
 
     for who in ["random", "rule_based"]:
-        for i in range(n):
-            rows.append(play_one(env, who, rng, 1000 + i))
+        for fire_seed in test_seeds:
+            rows.append(play_one(env, who, rng, fire_seed))
 
     os.makedirs("results", exist_ok=True)
     f = open("results/phase2_baselines.csv", "w", newline="")
@@ -60,5 +61,5 @@ def main(n):
 
 
 if __name__ == "__main__":
-    n = int(sys.argv[1]) if len(sys.argv) > 1 else 500
+    n = int(sys.argv[1]) if len(sys.argv) > 1 else 100
     main(n)

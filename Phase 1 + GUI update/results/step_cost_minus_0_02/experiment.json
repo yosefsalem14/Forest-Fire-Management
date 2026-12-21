@@ -1,0 +1,27 @@
+{
+  "algorithm": "n_step_sarsa",
+  "alpha": 0.1,
+  "episodes": 10000,
+  "epsilon_decay": 0.9995,
+  "gamma": 0.9,
+  "n_step": 50,
+  "step_cost_reward": -0.02,
+  "test_episode_count_per_model": 500,
+  "test_fire_seeds": [
+    1000,
+    1499
+  ],
+  "training_seeds": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+  ],
+  "view_mode": "full"
+}

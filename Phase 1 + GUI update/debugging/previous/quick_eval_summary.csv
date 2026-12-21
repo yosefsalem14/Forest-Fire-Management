@@ -1,0 +1,13 @@
+algorithm,view_mode,n_step,model_count,mean_saved,min_saved,max_saved
+n_step_sarsa,full,10,95,0.617794,0.3275,0.84367
+n_step_sarsa,full,13,105,0.631957,0.37467,0.84151
+n_step_sarsa,full,20,95,0.609466,0.23117,0.819
+n_step_sarsa,full,3,95,0.512225,0.20766,0.742
+n_step_sarsa,full,30,110,0.626169,0.33783,0.85516
+n_step_sarsa,full,5,95,0.551421,0.26834,0.71117
+n_step_sarsa,full,7,95,0.600774,0.37467,0.79734
+n_step_sarsa,full_window,30,5,0.533636,0.47418,0.62967
+n_step_sarsa,local,30,5,0.588432,0.3935,0.80266
+n_step_sarsa,local_no_window,30,10,0.677166,0.5575,0.73833
+q_learning,full,1,41,0.406566,0.23617,0.54467
+sarsa,full,1,76,0.402041,0.20999,0.61

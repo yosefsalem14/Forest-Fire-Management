@@ -10,7 +10,7 @@ from state import small_from_full, small_state
 
 def play_training_episode(env, agent, fire_seed, episode_number):
     env.reset(
-        seed=config.DEFAULT_MAP_SEED,
+        seed=config.TRAINED_MAP_SEEDS[0],
         fire_seed=fire_seed,
     )
     state = small_state(env)
@@ -79,7 +79,7 @@ def train(
     backend="dict",
 ):
     env = ForestFireEnv(
-        seed=config.DEFAULT_MAP_SEED,
+        seed=config.TRAINED_MAP_SEEDS[0],
         fixed_layout=True,
         fixed_fire=False,
     )
@@ -94,6 +94,7 @@ def train(
         epsilon_decay=epsilon_decay,
         n_step=n_step,
         seed=training_seed,
+        view_mode=config.VIEW_MODE,
     )
 
     os.makedirs(output_dir, exist_ok=True)

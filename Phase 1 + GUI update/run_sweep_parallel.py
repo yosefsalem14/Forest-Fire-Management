@@ -250,8 +250,8 @@ def load_existing(sweep_path, episodes, validation_number):
 
 def main():
     args = parse_args()
-    if args.training_seeds < 1 or args.training_seeds > 5:
-        raise ValueError("--training-seeds must be between 1 and 5")
+    if args.training_seeds < 1 or args.training_seeds > 10:
+        raise ValueError("--training-seeds must be between 1 and 10")
 
     os.makedirs(args.output_dir, exist_ok=True)
     sweep_path = os.path.join(args.output_dir, "phase5_validation_sweep.csv")
@@ -361,29 +361,17 @@ def main():
                     )
                 )
 
-    sarasa_rows = [
-        row for row in aggregate_rows
-        if row["algorithm"] == "sarsa"
-    ]
-
     if "n_step_sarsa" in args.algorithms:
-        if not sarasa_rows:
-            raise ValueError(
-                "n-step sweep requires SARSA in --algorithms"
-            )
-        best_sarsa = max(
-            sarasa_rows,
-            key=lambda row: float(row["mean_score"]),
-        )
         nstep_work = [
             (
                 "n_step_sarsa",
                 n,
-                float(best_sarsa["alpha"]),
-                float(best_sarsa["gamma"]),
-                float(best_sarsa["epsilon_decay"]),
+                alpha,
+                gamma,
+                epsilon_decay,
             )
-            for n in (3, 5, 7, 10, 13, 20, 30)
+            for n in config.N_STEP_VALUES
+            for alpha, gamma, epsilon_decay in base_settings
         ]
         nstep_work = [
             item for item in nstep_work

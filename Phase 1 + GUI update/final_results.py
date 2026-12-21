@@ -16,6 +16,8 @@ ALGORITHMS = (
     ("n_step_sarsa_n13", "n_step_sarsa_n13_seed{}_q.json"),
     ("n_step_sarsa_n20", "n_step_sarsa_n20_seed{}_q.json"),
     ("n_step_sarsa_n30", "n_step_sarsa_n30_seed{}_q.json"),
+    ("n_step_sarsa_n40", "n_step_sarsa_n40_seed{}_q.json"),
+    ("n_step_sarsa_n50", "n_step_sarsa_n50_seed{}_q.json"),
 )
 
 
@@ -26,7 +28,7 @@ def main():
     per_seed_rows = []
     aggregate_rows = []
 
-    test_seeds = config.TEST_FIRE_SEEDS[:100]
+    test_seeds = config.TEST_FIRE_SEEDS
     for algorithm, filename_template in ALGORITHMS:
         algorithm_rows = []
         for seed in range(5):
@@ -42,7 +44,7 @@ def main():
                 "mean_saved": round(summary["mean_saved"], 6),
                 "saved_sd": round(summary["saved_sd"], 6),
                 "mean_steps": round(summary["mean_steps"], 6),
-                "episodes": 100,
+                "episodes": len(test_seeds),
             }
             per_seed_rows.append(row)
             algorithm_rows.append(row)
@@ -70,7 +72,7 @@ def main():
                 statistics.mean(row["mean_steps"] for row in algorithm_rows),
                 6,
             ),
-            "episodes": 500,
+            "episodes": len(test_seeds) * len(algorithm_rows),
         }
         aggregate_rows.append(aggregate)
 

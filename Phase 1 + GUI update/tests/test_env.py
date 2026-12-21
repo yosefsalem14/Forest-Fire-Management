@@ -223,6 +223,25 @@ class ForestFireEnvTests(unittest.TestCase):
         self.assertEqual(second_state[-1], 0)
         self.assertEqual(fire.burning_age, 3)
 
+    def test_two_carrying_moves_run_three_spread_attempts(self):
+        fire = self.env._fire_data[(5, 5)]
+        fire.health = 70
+        fire.burning_age = config.FIRE_NEW_TICK_GRACE
+        self.env.bucket_units = 1
+
+        with patch.object(
+            self.env,
+            "_advance_fire_spread_one_tick",
+            wraps=self.env._advance_fire_spread_one_tick,
+        ) as spread_tick:
+            with patch.object(self.env.rng, "random", return_value=0.0):
+                self.env.step("MOVE_E")
+                self.env.step("MOVE_S")
+
+        self.assertEqual(spread_tick.call_count, 3)
+        self.assertGreater(len(self.env.fire_tiles), 1)
+        self.assertEqual(fire.burning_age, 7)
+
     def test_fire_spawns_again_on_reset_while_seeded_map_stays_fixed(self):
         env = ForestFireEnv(
             seed=config.DEFAULT_MAP_SEED,

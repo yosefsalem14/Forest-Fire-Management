@@ -6,7 +6,7 @@ Put these in the `Phase 1 + GUI update` folder, next to `config.py` and `env.py`
 
 Phase 2 (baselines):
 - `policies.py`: `random_agent` picks a random legal move. `rule_agent` follows 5 simple rules.
-- `run_baselines.py`: plays 100 games with each agent and saves `results/phase2_baselines.csv`.
+- `run_baselines.py`: plays the requested number of test-seed games with each agent and saves `results/phase2_baselines.csv`.
 
 Phase 3 (state and reward):
 - `state.py`: `small_state(env)` removes the 3x3 window (index 7) from `get_state()`.
@@ -17,15 +17,15 @@ Phase 3 (state and reward):
 
 Open a terminal in `Phase 1 + GUI update` and run:
 
-    python run_baselines.py
+    python run_baselines.py 500
     python reward_table.py
     python count_random.py
 
 ## Results
 
-Phase 2 (100 games each, fire seeds 1000 to 1099):
-- Random: average score 2.11, average saved 0.247.
-- Rule-based: average score 78.62, average saved 0.836.
+Phase 2 (500 games each, fire seeds 1000 to 1499, corrected fire-spread timing):
+- Random: average score 6.35, average saved 0.279595.
+- Rule-based: average score 80.57, average saved 0.850522.
 
 Phase 3:
 - Unique states, random games, without window: 2595.

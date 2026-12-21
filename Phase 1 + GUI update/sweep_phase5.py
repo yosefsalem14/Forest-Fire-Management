@@ -35,8 +35,8 @@ def run_sweep(
     algorithms=("q_learning", "sarsa", "n_step_sarsa"),
     output_dir=None,
 ):
-    if training_seed_count < 1 or training_seed_count > 5:
-        raise ValueError("--training-seeds must be between 1 and 5")
+    if training_seed_count < 1 or training_seed_count > 10:
+        raise ValueError("--training-seeds must be between 1 and 10")
 
     sweep_dir = output_dir or os.path.join("results", "sweep")
     os.makedirs(sweep_dir, exist_ok=True)
@@ -185,26 +185,19 @@ def run_sweep(
                 )
 
         if "n_step_sarsa" in algorithms:
-            completed_sarsa_rows = [
-                row for row in rows
-                if row["algorithm"] == "sarsa"
-            ]
-            if not completed_sarsa_rows:
-                raise ValueError(
-                    "n-step sweep requires SARSA to be included in --algorithms"
-                )
-            best_sarsa = max(
-                completed_sarsa_rows,
-                key=lambda row: row["mean_score"],
-            )
-            for n_step in (3, 5, 7, 10, 13, 20, 30):
-                run_setting(
-                    "n_step_sarsa",
-                    n_step,
-                    best_sarsa["alpha"],
-                    best_sarsa["gamma"],
-                    best_sarsa["epsilon_decay"],
-                )
+            for n_step in config.N_STEP_VALUES:
+                for alpha, gamma, epsilon_decay in itertools.product(
+                    config.ALPHA_VALUES,
+                    config.GAMMA_VALUES,
+                    config.EPSILON_DECAYS,
+                ):
+                    run_setting(
+                        "n_step_sarsa",
+                        n_step,
+                        alpha,
+                        gamma,
+                        epsilon_decay,
+                    )
 
     rows.sort(
         key=lambda row: (

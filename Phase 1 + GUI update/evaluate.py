@@ -15,7 +15,10 @@ def evaluate_q_file(q_path, fire_seeds=None, seed=0):
         epsilon=config.EPSILON_END,
         seed=seed,
     )
-    payload = agent.load(q_path)
+    payload = agent.load(
+        q_path,
+        expected_view_mode=config.VIEW_MODE,
+    )
     agent.epsilon = 0.0
 
     if fire_seeds is None:

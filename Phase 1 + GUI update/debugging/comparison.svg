@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760">
+<rect width="100%" height="100%" fill="white"/>
+<text x="600" y="28" text-anchor="middle" font-family="sans-serif" font-size="22">Quick evaluation changes</text>
+<text x="600" y="52" text-anchor="middle" font-family="sans-serif" font-size="14">Current minus previous quick saved fraction</text>
+<rect x="120" y="110" width="72.37635705669481" height="24" fill="#16A34A"/>
+<text x="128" y="127" font-family="sans-serif" font-size="14">improved: 60</text>
+<rect x="120" y="144" width="0.0" height="24" fill="#2563EB"/>
+<text x="128" y="161" font-family="sans-serif" font-size="14">unchanged: 0</text>
+<rect x="120" y="178" width="927.6236429433052" height="24" fill="#DC2626"/>
+<text x="128" y="195" font-family="sans-serif" font-size="14">regressed: 769</text>
+<text x="600" y="245" text-anchor="middle" font-family="sans-serif" font-size="30" font-weight="bold" fill="#2563EB">CHANGES DETECTED</text>
+<text x="600" y="278" text-anchor="middle" font-family="sans-serif" font-size="16">0 of 829 results are unchanged</text>
+<line x1="120" y1="630.0" x2="1120" y2="630.0" stroke="#ddd"/>
+<text x="112" y="634.0" text-anchor="end" font-family="sans-serif" font-size="12">0</text>
+<line x1="120" y1="555.0" x2="1120" y2="555.0" stroke="#ddd"/>
+<text x="112" y="559.0" text-anchor="end" font-family="sans-serif" font-size="12">13</text>
+<line x1="120" y1="480.0" x2="1120" y2="480.0" stroke="#ddd"/>
+<text x="112" y="484.0" text-anchor="end" font-family="sans-serif" font-size="12">26</text>
+<line x1="120" y1="405.0" x2="1120" y2="405.0" stroke="#ddd"/>
+<text x="112" y="409.0" text-anchor="end" font-family="sans-serif" font-size="12">38</text>
+<line x1="120" y1="330.0" x2="1120" y2="330.0" stroke="#ddd"/>
+<text x="112" y="334.0" text-anchor="end" font-family="sans-serif" font-size="12">51</text>
+<rect x="120.0" y="624.1" width="20.3" height="5.9" fill="#2563EB"/>
+<rect x="140.3" y="624.1" width="20.3" height="5.9" fill="#2563EB"/>
+<rect x="160.5" y="624.1" width="20.3" height="5.9" fill="#2563EB"/>
+<rect x="201.1" y="624.1" width="20.3" height="5.9" fill="#2563EB"/>
+<rect x="221.3" y="612.4" width="20.3" height="17.6" fill="#2563EB"/>
+<rect x="241.6" y="624.1" width="20.3" height="5.9" fill="#2563EB"/>
+<rect x="261.9" y="588.8" width="20.3" height="41.2" fill="#2563EB"/>
+<rect x="282.2" y="600.6" width="20.3" height="29.4" fill="#2563EB"/>
+<rect x="302.4" y="600.6" width="20.3" height="29.4" fill="#2563EB"/>
+<rect x="322.7" y="582.9" width="20.3" height="47.1" fill="#2563EB"/>
+<rect x="343.0" y="565.3" width="20.3" height="64.7" fill="#2563EB"/>
+<rect x="363.2" y="594.7" width="20.3" height="35.3" fill="#2563EB"/>
+<rect x="383.5" y="577.1" width="20.3" height="52.9" fill="#2563EB"/>
+<rect x="403.8" y="571.2" width="20.3" height="58.8" fill="#2563EB"/>
+<rect x="424.0" y="471.2" width="20.3" height="158.8" fill="#2563EB"/>
+<rect x="444.3" y="488.8" width="20.3" height="141.2" fill="#2563EB"/>
+<rect x="464.6" y="524.1" width="20.3" height="105.9" fill="#2563EB"/>
+<rect x="484.9" y="441.8" width="20.3" height="188.2" fill="#2563EB"/>
+<rect x="505.1" y="441.8" width="20.3" height="188.2" fill="#2563EB"/>
+<rect x="525.4" y="377.1" width="20.3" height="252.9" fill="#2563EB"/>
+<rect x="545.7" y="382.9" width="20.3" height="247.1" fill="#2563EB"/>
+<rect x="565.9" y="453.5" width="20.3" height="176.5" fill="#2563EB"/>
+<rect x="586.2" y="365.3" width="20.3" height="264.7" fill="#2563EB"/>
+<rect x="606.5" y="400.6" width="20.3" height="229.4" fill="#2563EB"/>
+<rect x="626.7" y="424.1" width="20.3" height="205.9" fill="#2563EB"/>
+<rect x="647.0" y="412.4" width="20.3" height="217.6" fill="#2563EB"/>
+<rect x="667.3" y="330.0" width="20.3" height="300.0" fill="#2563EB"/>
+<rect x="687.6" y="471.2" width="20.3" height="158.8" fill="#2563EB"/>
+<rect x="707.8" y="418.2" width="20.3" height="211.8" fill="#2563EB"/>
+<rect x="728.1" y="435.9" width="20.3" height="194.1" fill="#2563EB"/>
+<rect x="748.4" y="488.8" width="20.3" height="141.2" fill="#2563EB"/>
+<rect x="768.6" y="512.4" width="20.3" height="117.6" fill="#2563EB"/>
+<rect x="788.9" y="418.2" width="20.3" height="211.8" fill="#2563EB"/>
+<rect x="809.2" y="488.8" width="20.3" height="141.2" fill="#2563EB"/>
+<rect x="829.4" y="488.8" width="20.3" height="141.2" fill="#2563EB"/>
+<rect x="849.7" y="518.2" width="20.3" height="111.8" fill="#2563EB"/>
+<rect x="870.0" y="530.0" width="20.3" height="100.0" fill="#2563EB"/>
+<rect x="890.3" y="588.8" width="20.3" height="41.2" fill="#2563EB"/>
+<rect x="910.5" y="577.1" width="20.3" height="52.9" fill="#2563EB"/>
+<rect x="930.8" y="577.1" width="20.3" height="52.9" fill="#2563EB"/>
+<rect x="951.1" y="600.6" width="20.3" height="29.4" fill="#2563EB"/>
+<rect x="971.3" y="618.2" width="20.3" height="11.8" fill="#2563EB"/>
+<rect x="991.6" y="624.1" width="20.3" height="5.9" fill="#2563EB"/>
+<rect x="1011.9" y="618.2" width="20.3" height="11.8" fill="#2563EB"/>
+<rect x="1032.1" y="618.2" width="20.3" height="11.8" fill="#2563EB"/>
+<rect x="1052.4" y="606.5" width="20.3" height="23.5" fill="#2563EB"/>
+<rect x="1113.2" y="618.2" width="20.3" height="11.8" fill="#2563EB"/>
+<line x1="869.3412251185795" y1="330" x2="869.3412251185795" y2="630" stroke="#000" stroke-dasharray="8 5"/>
+<text x="666.641261604573" y="654" text-anchor="middle" font-family="sans-serif" font-size="12">-0.10</text>
+<text x="767.9912433615762" y="654" text-anchor="middle" font-family="sans-serif" font-size="12">-0.05</text>
+<text x="869.3412251185795" y="654" text-anchor="middle" font-family="sans-serif" font-size="12">0.00</text>
+<text x="970.6912068755828" y="654" text-anchor="middle" font-family="sans-serif" font-size="12">0.05</text>
+<text x="1072.041188632586" y="654" text-anchor="middle" font-family="sans-serif" font-size="12">0.10</text>
+<text x="600" y="690" text-anchor="middle" font-family="sans-serif" font-size="14">Delta saved fraction (current - previous)</text>
+<text x="32" y="480" text-anchor="middle" font-family="sans-serif" font-size="14" transform="rotate(-90 32 480)">Number of results</text>
+</svg>

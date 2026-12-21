@@ -42,6 +42,9 @@ class ForestFireEnv:
         self.bucket_units = 0
         self._fire_tick_remainder = 0
         self.done = True
+        self._viewed_tiles = set()
+        self._remembered_terrain = {}
+        self._remembered_source_units = {}
 
     def reset(self, seed=None, fire_seed=None):
         if seed is not None:
@@ -58,6 +61,7 @@ class ForestFireEnv:
         self._fire_tick_remainder = 0
         self.done = False
         self._build_layout(self.map_seed)
+        self._reset_local_memory()
 
         forest_cells = [
             pos
@@ -105,6 +109,9 @@ class ForestFireEnv:
             "episode": self.episode,
             "rng": self.rng.getstate(),
             "fire_rng": self.fire_rng.getstate(),
+            "viewed_tiles": set(self._viewed_tiles),
+            "remembered_terrain": dict(self._remembered_terrain),
+            "remembered_sources": dict(self._remembered_source_units),
         }
 
     def restore(self, snapshot):
@@ -125,6 +132,13 @@ class ForestFireEnv:
         self.episode = snapshot["episode"]
         self.rng.setstate(snapshot["rng"])
         self.fire_rng.setstate(snapshot["fire_rng"])
+        self._viewed_tiles = set(snapshot.get("viewed_tiles", set()))
+        self._remembered_terrain = dict(
+            snapshot.get("remembered_terrain", {})
+        )
+        self._remembered_source_units = dict(
+            snapshot.get("remembered_sources", {})
+        )
 
     def _build_layout(self, map_seed):
         if map_seed == config.DEFAULT_MAP_SEED:
@@ -763,6 +777,13 @@ class ForestFireEnv:
         return info
 
     def get_state(self):
+        if config.VIEW_MODE in ("local", "local_no_window"):
+            return self._get_local_state()
+        if config.VIEW_MODE not in ("full", "full_window"):
+            raise ValueError("Unknown VIEW_MODE: {}".format(config.VIEW_MODE))
+        return self._get_full_state()
+
+    def _get_full_state(self):
         info = self._bfs_info()
         agent = self.agent_pos
 
@@ -779,7 +800,7 @@ class ForestFireEnv:
             return 4 if entry is None else entry[1]
 
         if config.FIRE_HIDDEN:
-            radius = config.LOCAL_VIEW_RADIUS
+            radius = config.FIRE_HIDDEN_RADIUS
             nearest_fire = None
             fire_distance = None
             for pos in self.fire_tiles:
@@ -841,7 +862,7 @@ class ForestFireEnv:
             )
 
         window = []
-        radius = config.LOCAL_VIEW_RADIUS
+        radius = config.FULL_STATE_WINDOW_RADIUS
         for row_offset in range(-radius, radius + 1):
             for col_offset in range(-radius, radius + 1):
                 window.append(
@@ -865,9 +886,155 @@ class ForestFireEnv:
             self._fire_tick_remainder,
         )
 
+    def _reset_local_memory(self):
+        self._viewed_tiles = set()
+        self._remembered_terrain = {}
+        self._remembered_source_units = {}
+
+    def _update_local_memory(self):
+        radius = config.LOCAL_VIEW_RADIUS
+        row, col = self.agent_pos
+        for row_offset in range(-radius, radius + 1):
+            for col_offset in range(-radius, radius + 1):
+                pos = (row + row_offset, col + col_offset)
+                if not self._in_bounds(pos):
+                    continue
+                self._viewed_tiles.add(pos)
+                terrain = self._terrain_at(pos)
+                self._remembered_terrain[pos] = terrain
+                if terrain == WATER:
+                    self._remembered_source_units[pos] = self.water_sources[pos]
+
+    def _remembered_bfs_info(self):
+        agent = self.agent_pos
+        info = {}
+        queue = deque(
+            (pos, direction, 1)
+            for direction, pos in enumerate(self._neighbors(agent))
+        )
+        while queue:
+            pos, first_move, distance = queue.popleft()
+            if pos == agent or pos in info or not self._in_bounds(pos):
+                continue
+            info[pos] = (distance, first_move)
+            terrain = self._remembered_terrain.get(pos)
+            if terrain in (WATER, BURNING):
+                continue
+            for neighbor in self._neighbors(pos):
+                queue.append((neighbor, first_move, distance + 1))
+        return info
+
+    def _nearest_unviewed_direction(self, info):
+        unviewed = [
+            (row, col)
+            for row in range(self.size)
+            for col in range(self.size)
+            if (row, col) not in self._viewed_tiles
+        ]
+        if not unviewed:
+            return 4
+        candidate = min(
+            unviewed,
+            key=lambda pos: (
+                info[pos][0] if pos in info else 1000,
+                pos,
+            ),
+        )
+        return info[candidate][1] if candidate in info else 4
+
+    def _get_local_state(self):
+        self._update_local_memory()
+        info = self._remembered_bfs_info()
+        agent = self.agent_pos
+
+        def dist(pos):
+            if pos == agent:
+                return 0
+            entry = info.get(pos)
+            return None if entry is None else entry[0]
+
+        def direction(pos):
+            if pos is None:
+                return 4
+            entry = info.get(pos)
+            return 4 if entry is None else entry[1]
+
+        nearest_fire = None
+        if self.fire_tiles:
+            nearest_fire = min(
+                self.fire_tiles,
+                key=lambda pos: (
+                    dist(pos) if dist(pos) is not None else 1000
+                ),
+            )
+        fire_distance = (
+            dist(nearest_fire) if nearest_fire is not None else None
+        )
+
+        known_sources = [
+            pos
+            for pos, units in self._remembered_source_units.items()
+            if units > 0
+        ]
+        known_sources.sort(
+            key=lambda pos: (
+                dist(pos) if dist(pos) is not None else 1000
+            )
+        )
+        nearest_source = next(
+            (
+                pos
+                for pos in known_sources
+                if dist(pos) is not None
+            ),
+            None,
+        )
+        source_distance = (
+            dist(nearest_source) if nearest_source is not None else None
+        )
+        source_level = 0
+        if nearest_source is not None:
+            units = self._remembered_source_units[nearest_source]
+            source_level = min(3, units // 3 + 1)
+
+        fire_need = 0
+        if nearest_fire is not None:
+            fire = self._fire_data[nearest_fire]
+            fire_need = (
+                config.YOUNG_FIRE_WATER_UNITS
+                if fire.hit or fire.health > config.INITIAL_FOREST_HEALTH - 50
+                else config.MATURE_FIRE_WATER_UNITS
+            )
+
+        window = []
+        radius = config.LOCAL_VIEW_RADIUS
+        for row_offset in range(-radius, radius + 1):
+            for col_offset in range(-radius, radius + 1):
+                window.append(
+                    self._view_symbol(
+                        (
+                            self.agent_pos[0] + row_offset,
+                            self.agent_pos[1] + col_offset,
+                        )
+                    )
+                )
+
+        return (
+            self.bucket_units,
+            direction(nearest_fire),
+            self._distance_bucket(fire_distance),
+            direction(nearest_source),
+            self._distance_bucket(source_distance),
+            source_level,
+            fire_need,
+            tuple(window),
+            self._fire_tick_remainder,
+            self._nearest_unviewed_direction(info),
+        )
+
     def _get_state_reference(self):
         if config.FIRE_HIDDEN:
-            radius = config.LOCAL_VIEW_RADIUS
+            radius = config.FIRE_HIDDEN_RADIUS
             observed_fires = [
                 pos
                 for pos in self.fire_tiles
@@ -928,7 +1095,7 @@ class ForestFireEnv:
             )
 
         window = []
-        radius = config.LOCAL_VIEW_RADIUS
+        radius = config.FULL_STATE_WINDOW_RADIUS
         for row_offset in range(-radius, radius + 1):
             for col_offset in range(-radius, radius + 1):
                 window.append(

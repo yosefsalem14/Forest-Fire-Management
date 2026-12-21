@@ -11,9 +11,12 @@ they can be unit-tested without opening a window.
 
 
 import random
+import os
 
 import config
+from agents import TabularAgent
 from env import BRIDGE, BURNING, BURNT, EXTINGUISHED, WATER
+from state import small_state
 
 
 # --------------------------------------------------------------------------
@@ -66,6 +69,66 @@ FLAME_SHAPE = (
 # --------------------------------------------------------------------------
 def _hex(rgb):
     return "#{:02X}{:02X}{:02X}".format(*(max(0, min(255, round(v))) for v in rgb))
+
+
+def _repeated_loop_targets(recent_positions):
+    targets = set()
+    for period in (2, 3):
+        if len(recent_positions) < 2 * period + 1:
+            continue
+        repeated_cycle = all(
+            recent_positions[-1 - offset]
+            == recent_positions[-1 - period - offset]
+            for offset in range(period)
+        )
+        if repeated_cycle:
+            targets.add(recent_positions[-period])
+    return targets
+
+
+def auto_action(env, agent, rng, recent_positions=()):
+    valid_actions = tuple(sorted(env.get_valid_actions()))
+    if agent is None:
+        return rng.choice(valid_actions)
+
+    state = small_state(env)
+    if config.VIEW_MODE == "local_no_window":
+        loop_targets = _repeated_loop_targets(recent_positions)
+        safe_actions = []
+        for action in valid_actions:
+            action_name = config.ACTIONS[action]
+            if action_name in config.MOVE_DELTAS:
+                row_delta, col_delta = config.MOVE_DELTAS[action_name]
+                destination = (
+                    env.agent_pos[0] + row_delta,
+                    env.agent_pos[1] + col_delta,
+                )
+                if destination in loop_targets:
+                    continue
+            safe_actions.append(action)
+
+        if safe_actions and len(safe_actions) < len(valid_actions):
+            values = agent.values(state)
+            best_value = max(values[action] for action in valid_actions)
+            best_actions = [
+                action for action in valid_actions
+                if values[action] == best_value
+            ]
+            safe_best_actions = [
+                action for action in best_actions
+                if action in safe_actions
+            ]
+            if safe_best_actions:
+                return agent.rng.choice(safe_best_actions)
+
+            safe_best_value = max(values[action] for action in safe_actions)
+            safe_best_actions = [
+                action for action in safe_actions
+                if values[action] == safe_best_value
+            ]
+            return agent.rng.choice(safe_best_actions)
+
+    return agent.greedy(state, valid_actions)
 
 
 def _rgb(color):
@@ -235,6 +298,8 @@ class GridRenderer:
         self.log_lines = []
         self._auto_job = None
         self._auto_rng = random.Random()
+        self._auto_position_history = []
+        self._policy_agent = None
 
         self.root = tk.Tk()
         self.root.title("Forest Fire Management")
@@ -360,7 +425,7 @@ class GridRenderer:
             tools.columnconfigure(column, weight=1)
         self.auto = tk.BooleanVar(value=False)
         ttk.Checkbutton(
-            tools, text="Auto-play (random)", variable=self.auto,
+            tools, text="Auto-play", variable=self.auto,
             takefocus=False, command=self.toggle_auto,
         ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 0))
         self.speed = tk.DoubleVar(value=4)
@@ -371,6 +436,69 @@ class GridRenderer:
             speed_box, from_=1, to=10, variable=self.speed, length=70,
         ).pack(side="left", padx=3)
         ttk.Label(speed_box, text="fast", foreground="#6B7280").pack(side="left")
+
+        policy_box = ttk.Frame(tools)
+        policy_box.grid(
+            row=2,
+            column=0,
+            columnspan=3,
+            sticky="ew",
+            pady=(8, 0),
+        )
+        ttk.Label(policy_box, text="Policy").grid(row=0, column=0, sticky="w")
+        self.policy = tk.StringVar(value="Random")
+        ttk.Combobox(
+            policy_box,
+            textvariable=self.policy,
+            values=("Random", "Full trained agent", "Local trained agent"),
+            state="readonly",
+            width=19,
+        ).grid(row=0, column=1, padx=4, sticky="w")
+        self.policy_box = policy_box
+        self.policy_mode = tk.StringVar(value="full")
+        self.policy_status = tk.StringVar(value="Random policy")
+        ttk.Label(
+            policy_box,
+            textvariable=self.policy_status,
+            foreground="#4B5563",
+        ).grid(row=1, column=0, columnspan=3, sticky="w", pady=(4, 0))
+
+        q_box = ttk.Frame(tools)
+        q_box.grid(
+            row=3,
+            column=0,
+            columnspan=3,
+            sticky="ew",
+            pady=(4, 0),
+        )
+        self.q_file = tk.StringVar(
+            value=os.path.join(
+                os.path.dirname(__file__),
+                "results",
+                "n_step_sarsa_n50_full_10k_seed0_q.json",
+            )
+        )
+        ttk.Entry(q_box, textvariable=self.q_file, width=30).grid(
+            row=0,
+            column=0,
+            padx=(0, 3),
+            sticky="ew",
+        )
+        ttk.Button(
+            q_box,
+            text="Browse",
+            takefocus=False,
+            command=self.browse_q_file,
+        ).grid(row=0, column=1, padx=2)
+        ttk.Button(
+            q_box,
+            text="Load",
+            takefocus=False,
+            command=self.load_q_file,
+        ).grid(row=0, column=2, padx=2)
+        q_box.columnconfigure(0, weight=1)
+
+        self.policy.trace_add("write", self.on_policy_changed)
 
         # log
         log_frame = ttk.LabelFrame(panel, text="Moves", padding=4)
@@ -392,10 +520,19 @@ class GridRenderer:
         setup = ttk.LabelFrame(panel, text="Episode", padding=8)
         setup.pack(fill="x", pady=(8, 0))
         ttk.Label(setup, text="Map seed").grid(row=0, column=0, sticky="w")
-        self.seed_mode = tk.StringVar(value="Fixed")
+        self.trained_map_seeds = {
+            "Trained {}".format(seed): seed
+            for seed in config.TRAINED_MAP_SEEDS
+        }
+        self.seed_mode = tk.StringVar(
+            value=next(iter(self.trained_map_seeds))
+        )
         self.seed_mode_box = ttk.Combobox(
-            setup, textvariable=self.seed_mode, values=("Fixed", "Random"),
-            state="readonly", width=7,
+            setup,
+            textvariable=self.seed_mode,
+            values=tuple(self.trained_map_seeds) + ("Fixed", "Random"),
+            state="readonly",
+            width=12,
         )
         self.seed_mode_box.grid(row=0, column=1, padx=4)
         self.seed_mode_box.bind(
@@ -404,6 +541,7 @@ class GridRenderer:
         self.seed_value = tk.StringVar(value=str(self.env.map_seed))
         self.seed_entry = ttk.Entry(setup, textvariable=self.seed_value, width=10)
         self.seed_entry.grid(row=0, column=2)
+        self.update_seed_controls()
         ttk.Label(setup, text="Fire seed").grid(row=1, column=0, sticky="w")
         self.fire_seed_value = tk.StringVar()
         ttk.Entry(setup, textvariable=self.fire_seed_value, width=10).grid(
@@ -453,7 +591,15 @@ class GridRenderer:
 
     # ---- episode control --------------------------------------------------
     def update_seed_controls(self, event=None):
-        state = "disabled" if self.seed_mode.get() == "Random" else "normal"
+        mode = self.seed_mode.get()
+        trained_seed = self.trained_map_seeds.get(mode)
+        if trained_seed is not None:
+            self.seed_value.set(str(trained_seed))
+        state = (
+            "disabled"
+            if mode == "Random" or trained_seed is not None
+            else "normal"
+        )
         self.seed_entry.configure(state=state)
 
     def _read_seed(self, text, label):
@@ -471,8 +617,12 @@ class GridRenderer:
         if replay and self.current_fire_seed is not None:
             seed, fire_seed = self.current_seed, self.current_fire_seed
         else:
-            if self.seed_mode.get() == "Random":
+            map_mode = self.seed_mode.get()
+            trained_seed = self.trained_map_seeds.get(map_mode)
+            if map_mode == "Random":
                 seed = random.SystemRandom().randrange(0, 2 ** 32)
+            elif trained_seed is not None:
+                seed = trained_seed
             else:
                 seed = self._read_seed(self.seed_value.get(), "map seed")
                 if seed is None:
@@ -487,6 +637,7 @@ class GridRenderer:
         self._cancel_auto()
         self.env.fixed_fire = not self.random_fire.get()
         self.env.reset(seed=seed, fire_seed=fire_seed)
+        self._auto_position_history = [self.env.agent_pos]
         self.current_seed = seed
         self.current_fire_seed = fire_seed
         self.total_reward = 0.0
@@ -548,6 +699,7 @@ class GridRenderer:
         self._cancel_auto()
         snapshot, total, last, log_len = self.history.pop()
         self.env.restore(snapshot)
+        self._auto_position_history = [self.env.agent_pos]
         self.total_reward = total
         self.last_action = last
         del self.log_lines[log_len:]
@@ -583,9 +735,79 @@ class GridRenderer:
     def toggle_auto(self):
         self._cancel_auto(keep_flag=True)
         if self.auto.get() and not self.env.done:
+            self._auto_position_history = [self.env.agent_pos]
             self._auto_tick()
         else:
             self.auto.set(False)
+
+    def on_policy_changed(self, *_):
+        selected = self.policy.get()
+        self._cancel_auto()
+        if selected == "Random":
+            config.VIEW_MODE = "full"
+            self._policy_agent = None
+            self.policy_mode.set("full")
+            self.policy_status.set("Random policy")
+        elif selected == "Full trained agent":
+            config.VIEW_MODE = "full"
+            self.policy_mode.set("full")
+            self.q_file.set(
+                os.path.join(
+                    os.path.dirname(__file__),
+                    "results",
+                    "n_step_sarsa_n50_full_10k_seed0_q.json",
+                )
+            )
+            self.load_q_file()
+        else:
+            config.VIEW_MODE = "local_no_window"
+            self.policy_mode.set("local_no_window")
+            self.q_file.set(
+                os.path.join(
+                    os.path.dirname(__file__),
+                    "results",
+                    "n_step_sarsa_n50_local_no_window_5x5_10k_seed0_q.json",
+                )
+            )
+            self.load_q_file()
+        self.reset_episode()
+
+    def browse_q_file(self):
+        from tkinter import filedialog
+
+        path = filedialog.askopenfilename(
+            parent=self.root,
+            title="Choose a Q-table",
+            filetypes=(("Q-table JSON", "*.json"), ("All files", "*.*")),
+        )
+        if path:
+            self.q_file.set(path)
+
+    def load_q_file(self):
+        from tkinter import messagebox
+
+        path = self.q_file.get()
+        mode = self.policy_mode.get()
+        self._policy_agent = None
+        try:
+            agent = TabularAgent(
+                algorithm="n_step_sarsa",
+                epsilon=0.0,
+                seed=0,
+            )
+            agent.load(path, expected_view_mode=mode)
+        except (OSError, ValueError, KeyError) as error:
+            messagebox.showerror(
+                "Could not load Q-table",
+                str(error),
+                parent=self.root,
+            )
+            return
+        agent.epsilon = 0.0
+        self._policy_agent = agent
+        self.policy_status.set(
+            "{} loaded ({})".format(os.path.basename(path), mode)
+        )
 
     def _cancel_auto(self, keep_flag=False):
         if self._auto_job is not None:
@@ -599,7 +821,21 @@ class GridRenderer:
             self.auto.set(False)
             self._auto_job = None
             return
-        self.take_action(self._auto_rng.choice(self.env.get_valid_actions()))
+        self.take_action(
+            auto_action(
+                self.env,
+                (
+                    self._policy_agent
+                    if self.policy.get() != "Random"
+                    else None
+                ),
+                self._auto_rng,
+                self._auto_position_history,
+            )
+        )
+        self._auto_position_history.append(self.env.agent_pos)
+        if len(self._auto_position_history) > 7:
+            del self._auto_position_history[:-7]
         if self.auto.get() and not self.env.done:
             self._auto_job = self.root.after(
                 int(1100 / max(1.0, self.speed.get())), self._auto_tick

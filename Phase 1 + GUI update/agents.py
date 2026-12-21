@@ -5,6 +5,14 @@ from collections import deque
 import config
 
 
+def _deserialize_state(state_key):
+    values = json.loads(state_key)
+    return tuple(
+        tuple(value) if isinstance(value, list) else value
+        for value in values
+    )
+
+
 class TabularAgent:
     def __init__(
         self,
@@ -16,6 +24,7 @@ class TabularAgent:
         epsilon_decay=0.999,
         n_step=1,
         seed=0,
+        view_mode=None,
     ):
         if algorithm not in ("q_learning", "sarsa", "n_step_sarsa"):
             raise ValueError("Unknown algorithm: {}".format(algorithm))
@@ -32,6 +41,7 @@ class TabularAgent:
         self.epsilon_end = epsilon_end
         self.epsilon_decay = epsilon_decay
         self.n_step = n_step
+        self.view_mode = view_mode
         self.rng = random.Random(seed)
         self.q = {}
         self.states_seen = set()
@@ -248,18 +258,47 @@ class TabularAgent:
         }
         if self.algorithm == "n_step_sarsa":
             payload["n_step"] = self.n_step
+        if self.view_mode is not None:
+            payload["view_mode"] = self.view_mode
+            if self.view_mode in ("local", "local_no_window"):
+                payload["local_view_radius"] = config.LOCAL_VIEW_RADIUS
         with open(path, "w", encoding="utf-8") as output:
             json.dump(payload, output, sort_keys=True)
 
-    def load(self, path):
+    def load(self, path, expected_view_mode=None):
         with open(path, "r", encoding="utf-8") as source:
             payload = json.load(source)
+        saved_view_mode = payload.get("view_mode")
+        if expected_view_mode is not None:
+            if (
+                saved_view_mode is not None
+                and saved_view_mode != expected_view_mode
+            ):
+                raise ValueError(
+                    "Q-table view mode {} does not match {}".format(
+                        saved_view_mode,
+                        expected_view_mode,
+                    )
+                )
+            self.view_mode = expected_view_mode
+        else:
+            self.view_mode = saved_view_mode
+        resolved_view_mode = expected_view_mode or saved_view_mode
+        if resolved_view_mode in ("local", "local_no_window"):
+            saved_radius = payload.get("local_view_radius")
+            if saved_radius != config.LOCAL_VIEW_RADIUS:
+                raise ValueError(
+                    "Q-table local view radius {} does not match {}".format(
+                        saved_radius,
+                        config.LOCAL_VIEW_RADIUS,
+                    )
+                )
         self.q = {
-            tuple(json.loads(state_key)): values
+            _deserialize_state(state_key): values
             for state_key, values in payload["q"].items()
         }
         self.states_seen = {
-            tuple(json.loads(state_key))
+            _deserialize_state(state_key)
             for state_key in payload.get("states_seen", [])
         }
         return payload

@@ -82,7 +82,7 @@ class PhaseFourAgentTests(unittest.TestCase):
     def test_training_fire_pools_are_seed_specific_and_disjoint(self):
         pools = [set(pool) for pool in config.TRAINING_FIRE_POOLS]
 
-        self.assertEqual(len(pools), 5)
+        self.assertEqual(len(pools), 10)
         for index, pool in enumerate(pools):
             self.assertEqual(len(pool), 1000)
             self.assertTrue(
@@ -92,12 +92,12 @@ class PhaseFourAgentTests(unittest.TestCase):
             for other_index in range(index + 1, len(pools)):
                 self.assertTrue(pool.isdisjoint(pools[other_index]))
 
-    def test_sweep_rejects_more_than_five_training_seeds(self):
+    def test_sweep_rejects_more_than_ten_training_seeds(self):
         with self.assertRaises(ValueError):
             run_sweep(
                 episodes=1,
                 validation_number=5,
-                training_seed_count=6,
+                training_seed_count=11,
                 algorithms=("q_learning",),
             )
 
@@ -116,8 +116,8 @@ class PhaseFourAgentTests(unittest.TestCase):
                 if row["algorithm"] == "n_step_sarsa"
             ]
             self.assertEqual(
-                sorted(row["n_step"] for row in n_step_rows),
-                [3, 5, 7, 10, 13, 20, 30],
+                sorted({row["n_step"] for row in n_step_rows}),
+                [3, 5, 7, 10, 13, 20, 30, 40, 50],
             )
 
     def test_n_step_sarsa_three_step_bootstrap_target(self):

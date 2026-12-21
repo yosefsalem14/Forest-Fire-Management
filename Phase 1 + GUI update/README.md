@@ -36,19 +36,33 @@ Controls (all also available as buttons or by clicking a neighbouring tile):
 - Clicking a burning neighbour drops water, a walkable neighbour moves, and a
   neighbouring water source fills.
 - U or Ctrl+Z undoes (the random stream is restored too); R starts a new episode;
-  P toggles random auto-play with a speed slider.
+  P toggles auto-play with a speed slider.
 - Hints outline what is possible: dashed yellow = can move, blue = drop target,
   white = can fill. Untick **Hints** to hide them.
 - The side panel shows the bucket, forest health left, burning tiles, actions,
   running return and a log of every move. When the fire is out the board gets a
   green frame and the panel shows the share of forest saved.
 
-Use **Map seed** (Fixed, default `2024`, or Random) and **Fire seed** (blank =
-random) to choose an episode, then **New episode**. The map seed fixes the
-terrain; the fire seed fixes the fire start and spread, and the status panel
-always shows both. **Restart same** replays the current episode from the start.
-**Random fire start** off uses the fixed debug position at `(5, 5)`. Carrying
-movement advances the fire by 1.5 ticks per move.
+Use **Map seed** to choose **Trained 2024**, **Fixed**, or **Random**, then
+press **New episode**. The bundled models were trained on map seed `2024`;
+their training seeds vary the learner's RNG, not the map. **Fixed** lets you
+enter another map seed, while **Random** generates a new map seed per episode.
+The separate **Fire seed** field (blank = random) fixes the fire start and
+spread; the status panel shows both seeds. **Restart same** replays the current
+episode from the start. **Random fire start** off uses the fixed debug position
+at `(5, 5)`. Carrying movement advances the fire by 1.5 ticks per move.
+
+The **Policy** selector can choose random auto-play, the full-view trained
+agent, or the local-view trained agent. The Q-table path defaults to the
+Phase 5/6 seed-0 table for that mode. Use **Browse** to choose another table,
+then **Load**. The local agent uses `VIEW_MODE = "local_no_window"` and the
+full agent uses `VIEW_MODE = "full"`; mismatched table modes are rejected. The
+local agent senses a 5x5 area to update its remembered map, while its learned
+state omits the tile-window feature.
+During local-agent autoplay, the GUI suppresses a move that would repeat an
+already repeated two- or three-position cycle when another legal action exists.
+This is a GUI-only guard; training and offline evaluations still use the raw
+Q-table policy.
 
 For reproducible episodes, call `reset(seed=map_seed, fire_seed=episode_seed)`.
 Calling `reset(seed)` alone is now fully repeatable.
@@ -120,10 +134,19 @@ Evaluate a saved table greedily on the first 100 test fire seeds:
 python evaluate.py "results\q_learning_td_seed0_q.json" --number 100 --first-seed 1000
 ```
 
+The final summary evaluates every saved table on all 500 test fire seeds
+(`1000–1499`):
+
+```powershell
+python final_results.py
+```
+
 ## Phase 5: Validation Sweep
 
 The sweep uses validation fire seeds `500–999` only. Test fire seeds
-`1000–1499` are not passed to the sweep.
+`1000–1499` are not passed to the sweep. The n-step sweep tunes alpha, gamma
+and epsilon decay independently for each n value; it no longer reuses SARSA's
+best setting.
 
 ```powershell
 python sweep_phase5.py --episodes 10000 --validation-number 500 --training-seeds 3
@@ -147,48 +170,185 @@ python summarize_phase4.py
 `run_sweep_parallel.py` produced the validation sweep artifacts in
 `results\sweep\`. `sweep_phase5.py` is the sequential implementation kept for
 small smoke sweeps and as a reference. Final sweep results are noisy: no setting
-is a guaranteed optimum, and the top settings should be described as the best
-of a noisy sweep. The top SARSA settings differ by only 0.004 saved, and the
-top four Q-learning settings differ by less than 0.01. SARSA validation scores
-also fell from about 0.66 to 0.61 on the held-out test set, so validation rank
-is not stable evidence of an optimum.
+is a guaranteed optimum; describe the selected setting as the best of a noisy
+sweep. The top two SARSA settings differ by only 0.004 saved and the top four
+Q-learning settings by less than 0.01. These small margins are consistent with
+selection noise and do not establish that one setting is truly better.
 
-Across the first 100 held-out test fire seeds (`1000–1099`), n-step-5 averages
-0.690 saved across five training seeds, compared with 0.836 for the rule-based
-baseline. Larger n improves the result up to n = 13: n = 7 saves 0.721,
-n = 10 saves 0.755, and n = 13 saves 0.780. n = 20 and n = 30 do not improve
-the test result: they save 0.755 and 0.749. n = 13 remains below the rule
-baseline. n = 7, n = 10, n = 13, n = 20 and n = 30 were added after the
-initial sweep and evaluated on validation seeds `500–999`; they save 0.748,
-0.768, 0.794, 0.776 and 0.780 there. The 3-seed validation sweep scores are
-0.736, 0.760, 0.787, 0.781 and 0.772 for n = 7, 10, 13, 20 and 30.
-The larger-n trend is not monotonic: n = 13 is the best tested setting on
-test and 5-seed validation. The mean values are cross-seed results, not the
-score of one table. The gap is not explained by
-missing information:
-`rule_agent` has no map knowledge and uses the valid-action mask plus the same
-state features relevant to the learner, including bucket level, source level,
-and nearest-source and nearest-fire directions.
+To reduce disk use after the completed sweep, per-setting Q-tables and training
+logs were removed. The aggregate sweep results, per-seed validation summary,
+and per-fire validation CSVs remain; rerunning the sweep recreates its
+intermediate tables and logs.
 
-The episode traces identify the learned behavior behind the gap. For fire seed
-1031, the rule finishes in 16 actions while all five n-step-10 tables need
-39–61 actions. The rule wins by 0.348 saved. For 1091 the rule uses 15 actions
-and wins by 0.327; for 1023 the rule uses 15 actions and wins by 0.297. These
-agent traces repeatedly alternate movement directions, circle, and delay
-successful drops. The learner has therefore learned a policy that is less
-direct than the rule policy; this is not a missing-information failure.
+The best validation setting in the completed sweep is n = 50, alpha 0.1,
+gamma 0.9, epsilon decay 0.9995, trained for 10,000 episodes. It saved 0.846164
+on the 500 validation fire seeds across three training seeds. On the held-out
+test set (`1000–1499`), five separately trained n=50 tables saved an average
+fraction of 0.843861. These are fresh results using the corrected fire-spread
+timing; no 20,000- or 30,000-episode runs are included.
 
-The omitted agent position makes the learning state partially observable:
-the same eight-feature tuple can occur at different positions, so one greedy
-action cannot be correct everywhere. The trace evidence supports state
-aliasing and poor policy learning as a plausible mechanism, but it does not
-prove that aliasing is the only cause. `0.755` versus `0.836` should be
-reported as observed performance, not as evidence of validation overfitting.
-The sweep score differences remain consistent with selection noise.
+The refreshed Phase 2 rule baseline saved 0.850522 on the same 500 test fire
+seeds, compared with 0.279595 for the random policy. Thus the selected n=50
+learner is 0.006661 (about 0.67 percentage points) below the rule baseline.
+This result measures the current policies; it does not diagnose why the learned
+policy falls short. The rule has no map knowledge and uses the same state
+features available to the learner, including bucket and source levels and the
+nearest-source and nearest-fire directions, together with the valid-action
+mask. The gap is therefore not due to missing map information.
 
-Seed-matched episode comparisons run all five tables for the selected n-step
-value over the specified test range:
+Refresh the Phase 2 baselines, evaluate the final tables, and regenerate the
+Phase 5 plot:
 
 ```powershell
-python compare_episodes.py --number 100 --first-seed 1000 --n-step 13
+python run_baselines.py 500
+python final_results.py
+python plot_learning_curves.py --phase 5 --seed-count 5 --window 500
 ```
+
+The Phase 5 SVG shows the five-seed smoothed training curves and horizontal
+random/rule score references calculated from the 500 test seeds. The curve CSV
+and SVG are written to `results\phase5_learning_curves.csv` and
+`results\phase5_learning_curves.svg`. The refreshed raw baseline episodes are in
+`results\phase2_baselines.csv`.
+
+Compare seed-matched episodes for the selected n-step value if trace-level
+diagnosis is needed:
+
+```powershell
+python compare_episodes.py --number 100 --first-seed 1000 --n-step 50
+```
+
+For the local-view loop diagnosis, compare the seed-0 local table on all 500
+test fire seeds and record the state and position at each decision:
+
+```powershell
+python compare_episodes.py --number 500 --first-seed 1000 --q-file results\n_step_sarsa_n50_local_no_window_5x5_10k_seed0_q.json --output-dir debugging\loop_analysis_5x5 --n-step 50 --view-mode local_no_window
+```
+
+The trace records the agent position, local view radius, tick remainder, state
+key, legal actions, and greedy action set. On the same 500 test seeds in local
+mode, the seed-0 learner saved 0.7989 on average and the local-mode rule
+comparator saved 0.8517. This is a diagnostic comparison, not the Phase 2
+full-view baseline. In the raw-policy learner trace, 2,317 of 6,200 adjacent
+movement pairs were immediate reversals (37.4%). The rate was 43.9% when both
+moves started with water in the bucket and 25.9% otherwise.
+
+In this 5x5 run, 10 reversals (0.4% of all reversals) had the same state key
+and tick remainder before both moves despite starting at different positions;
+9 had a unique greedy action at both positions. This is substantially less
+common than in the earlier radius-1 trace, though it does not rule out other
+causes of reversals. Among 537 observed non-phase-state/legal-action contexts
+seen in both remainder phases, 348 had different greedy action sets. All 1,740
+reversals where both consecutive moves started with water also toggled the
+remainder; that correlation alone does not establish phase as the cause.
+
+The GUI-only cycle guard reduced episodes ending in a repeated short cycle
+from 78 to 36 for this table on the same seeds. Mean saved fraction changed
+from 0.7989 to 0.7976 and mean actions from 20.64 to 21.20. These are GUI
+behavior measurements; the Phase 6 policy metrics remain unguarded.
+
+## Phase 6: Partial Observability
+
+Phase 6 uses the selected Phase 5 setting (n = 50, alpha `0.1`, gamma `0.9`,
+epsilon decay `0.9995`) and compares full view with local 5x5 sensing. Both
+modes use 10,000 training episodes and ten training seeds.
+Set `VIEW_MODE = "local_no_window"` in `config.py` for the local-view mode.
+
+The local environment updates remembered terrain and source levels from a 5x5
+area around the agent. Its `local_no_window` learning state adds the direction
+to the nearest unviewed tile, computes directions and distances from that
+remembered map, and omits the 5x5 tile-window feature. Fire remains visible.
+Local tables record their sensing radius; the earlier radius-1 tables are
+rejected rather than loaded with the new state semantics. Full-view behavior
+remains available with `VIEW_MODE = "full"`.
+
+Each saved Q file records `view_mode`; local tables also record
+`local_view_radius`. Loading rejects tables with a different local radius.
+The new local tables use the `_local_no_window_5x5_` filename marker.
+The obsolete radius-1 local Q-tables and training logs have been removed.
+
+Train or reproduce all ten seeds for both modes:
+
+```powershell
+python train_phase6.py --episodes 10000 --seed-count 10 --output-dir results --view-mode full
+python train_phase6.py --episodes 10000 --seed-count 10 --output-dir results --view-mode local_no_window
+```
+
+Evaluate both modes on all 500 test seeds, calculate fill statistics, and
+regenerate the Phase 6 plot:
+
+```powershell
+python phase6_results.py
+python phase6_fill_stats.py
+python plot_learning_curves.py --phase 6 --seed-count 10 --window 500
+```
+
+Across ten training seeds and 500 test seeds per table, full view saved an
+average 0.836252 (standard deviation 0.020633 across training seeds); local
+5x5 local view saved 0.766312 (standard deviation 0.024737). The paired
+full-minus-local difference was 0.069940, with a 95% interval of
+0.053007–0.086872 across training seeds. Mean actions were 18.5746 for full
+view and 23.4334 for local view.
+
+The local GUI-only cycle guard reduced episodes ending in a repeated short
+cycle from 78 to 36 for the seed-0 5x5 table on the same 500 test seeds. Mean
+saved fraction changed from 0.7989 to 0.7976, and mean actions from 20.64 to
+21.20. The guard affects GUI playback only; the Phase 6 policy metrics above
+remain unguarded.
+
+The full-view tables used at least one fill in 4,984 of 5,000 episodes and used
+multiple fills in 1,944; 5x5 local view did so in 4,965 and 2,065 episodes,
+respectively. These are counts of FILL actions and do not by themselves show
+whether an agent returned to the same source. The Phase 6 curve and SVG are
+written to `results\phase6_learning_curves.csv` and
+`results\phase6_learning_curves.svg`.
+
+## Step-cost experiment
+
+As a focused alternative to rerunning the sweep, `run_step_cost_experiment.py`
+trains the full-view n-step SARSA n=50 setting for 10,000 episodes at the
+existing ten training seeds, changing only the per-action reward from 0 to
+-0.02. Both the baseline and candidate are evaluated on the same 500 test fire
+seeds using the original zero-cost task reward.
+
+The baseline saved 0.836251 on average and took 18.5746 actions per episode;
+the step-cost candidate saved 0.835707 and took 18.7614 actions. Immediate
+movement reversals fell from 37.00% to 35.58%. Across the ten paired training
+seeds, the candidate-minus-baseline saved-fraction difference was -0.000544
+(95% paired t interval -0.012207 to 0.011119), and the reversal-rate difference
+was -1.42 percentage points (95% interval -2.92 to +0.09 points). This
+exploratory run does not show a reliable saved-fraction or action-count
+improvement; the lower observed reversal rate is suggestive but uncertain, so
+the current zero-cost model remains the baseline.
+
+The Q-tables, per-seed evaluation summaries, paired differences, and experiment
+settings are in `results\step_cost_minus_0_02\`. Reproduce the run with:
+
+```powershell
+python run_step_cost_experiment.py
+```
+
+## Fire-timing diagnostics
+
+Run a quick, non-destructive check of saved Q-tables plus the random and rule
+policies:
+
+```powershell
+python debugging\debug_quick_eval.py --number 10 --first-seed 1000 --output-dir debugging\current
+```
+
+This writes `debugging\current\quick_eval.csv` and does not overwrite the
+current `results\` files. It reports and skips local Q-tables trained with a
+different sensing radius. The pre-fix mode discards the leftover half-tick
+after each action; the current mode carries it into the next action.
+
+```powershell
+python debugging\debug_quick_eval.py --number 10 --first-seed 1000 --output-dir debugging\pre_fix --tick-mode pre_fix
+```
+
+```powershell
+python debugging\debug_plot.py --input debugging\current\quick_eval.csv --output-dir debugging\current
+python debugging\debug_compare.py --previous debugging\pre_fix\quick_eval.csv --current debugging\current\quick_eval.csv --output-dir debugging
+```
+
+The debug scripts write their graphs and CSV reports under `debugging\`.

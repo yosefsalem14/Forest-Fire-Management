@@ -1,4 +1,0 @@
-algorithm,training_seed,mean_score,score_sd,mean_saved,saved_sd,mean_steps,episodes
-q_learning,mean_across_5,46.672266,4.810417,0.589786,0.037003,34.79,500
-sarsa,mean_across_5,48.749667,8.866175,0.605767,0.068201,36.174,500
-n_step_sarsa,mean_across_5,59.643233,5.452746,0.689563,0.041944,28.858,500

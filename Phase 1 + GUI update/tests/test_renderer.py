@@ -1,7 +1,10 @@
 import types
+import random
 import unittest
+from unittest.mock import patch
 
 import config
+from agents import TabularAgent
 from env import ForestFireEnv
 from renderer import (
     BRIDGE_COLOR,
@@ -11,6 +14,7 @@ from renderer import (
     WATER_COLOR,
     action_for_click,
     action_for_key,
+    auto_action,
     episode_summary,
     fire_stage,
     flame_color,
@@ -20,6 +24,7 @@ from renderer import (
     tile_from_click,
     water_units_needed,
 )
+from state import small_state
 
 
 def make_env(fire_seed=1):
@@ -62,6 +67,51 @@ class ForestGridRendererTests(unittest.TestCase):
 
 
 class PureHelperTests(unittest.TestCase):
+    def test_auto_action_uses_trained_agent(self):
+        env = make_env()
+        agent = TabularAgent(
+            algorithm="n_step_sarsa",
+            seed=0,
+        )
+        state = small_state(env)
+        action = env.get_valid_actions()[0]
+        agent.values(state)[action] = 10.0
+
+        self.assertEqual(
+            auto_action(env, agent, random.Random(0)),
+            action,
+        )
+
+    def test_auto_action_breaks_repeated_local_position_cycle(self):
+        env = make_env()
+        agent = TabularAgent(
+            algorithm="n_step_sarsa",
+            seed=0,
+        )
+        with patch.object(config, "VIEW_MODE", "local_no_window"):
+            state = small_state(env)
+            valid_actions = env.get_valid_actions()
+            values = agent.values(state)
+            for action in valid_actions:
+                values[action] = -1.0
+            values[config.ACTION_TO_ID["MOVE_E"]] = 10.0
+
+            action = auto_action(
+                env,
+                agent,
+                random.Random(0),
+                recent_positions=[
+                    (0, 0),
+                    (0, 1),
+                    (0, 0),
+                    (0, 1),
+                    (0, 0),
+                ],
+            )
+
+        self.assertIn(action, valid_actions)
+        self.assertNotEqual(action, config.ACTION_TO_ID["MOVE_E"])
+
     def test_flame_and_health_bar_colors(self):
         self.assertEqual(flame_color(0), "#FBBF24")
         self.assertEqual(flame_color(100), "#DC2626")
@@ -188,6 +238,22 @@ class WindowTests(unittest.TestCase):
         valid = self.env.get_valid_actions()[0]
         self.gui.take_action(valid)
         self.assertEqual(self.env.actions_taken, 1)
+
+    def test_trained_map_seed_option_uses_the_model_map(self):
+        trained_seed = config.TRAINED_MAP_SEEDS[0]
+        trained_option = "Trained {}".format(trained_seed)
+        self.assertIn(trained_option, self.gui.seed_mode_box["values"])
+
+        self.gui.seed_mode.set(trained_option)
+        self.gui.seed_value.set("9999")
+        self.gui.update_seed_controls()
+        self.gui.reset_episode()
+
+        self.assertEqual(self.env.map_seed, trained_seed)
+        self.assertEqual(
+            self.gui.seed_value.get(),
+            str(trained_seed),
+        )
 
     def test_key_press_moves_the_firefighter(self):
         event = types.SimpleNamespace(keysym="", state=0)

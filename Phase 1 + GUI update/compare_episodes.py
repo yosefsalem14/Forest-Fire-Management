@@ -1,5 +1,6 @@
 import argparse
 import csv
+import json
 import os
 
 import config
@@ -19,13 +20,30 @@ def play_episode(env, policy, fire_seed, agent=None, rng=None):
     score = 0.0
 
     while not env.done:
+        position = env.agent_pos
+        remainder = env._fire_tick_remainder
+        bucket_units = env.bucket_units
+        valid_actions = env.get_valid_actions()
         if policy == "rule":
             action = rule_agent(env, state)
+            q_values = ""
+            best_actions = ""
         else:
-            action = agent.greedy(
-                state,
-                env.get_valid_actions(),
+            values = agent.values(state)
+            best_value = max(values[action_id] for action_id in valid_actions)
+            best_actions = [
+                config.ACTIONS[action_id]
+                for action_id in valid_actions
+                if values[action_id] == best_value
+            ]
+            q_values = json.dumps(
+                {
+                    config.ACTIONS[action_id]: values[action_id]
+                    for action_id in valid_actions
+                },
+                separators=(",", ":"),
             )
+            action = agent.greedy(state, valid_actions)
 
         next_state, reward, done, info = env.step(action)
         score += reward
@@ -33,8 +51,28 @@ def play_episode(env, policy, fire_seed, agent=None, rng=None):
             "fire_seed": fire_seed,
             "policy": policy,
             "step": info["actions_taken"],
+            "view_mode": config.VIEW_MODE,
+            "local_view_radius": (
+                config.LOCAL_VIEW_RADIUS
+                if config.VIEW_MODE in ("local", "local_no_window")
+                else ""
+            ),
+            "agent_row": position[0],
+            "agent_col": position[1],
+            "remainder": remainder,
+            "state_key": json.dumps(list(state), separators=(",", ":")),
+            "valid_actions": json.dumps(
+                [config.ACTIONS[action_id] for action_id in valid_actions],
+                separators=(",", ":"),
+            ),
             "action": config.ACTIONS[action],
-            "bucket_units": env.bucket_units,
+            "best_actions": (
+                json.dumps(best_actions, separators=(",", ":"))
+                if best_actions
+                else ""
+            ),
+            "q_values": q_values,
+            "bucket_units": bucket_units,
             "score_to_date": round(score, 4),
         })
         state = small_from_full(next_state)
@@ -42,6 +80,11 @@ def play_episode(env, policy, fire_seed, agent=None, rng=None):
     return {
         "fire_seed": fire_seed,
         "policy": policy,
+        "local_view_radius": (
+            config.LOCAL_VIEW_RADIUS
+            if config.VIEW_MODE in ("local", "local_no_window")
+            else ""
+        ),
         "score": round(score, 4),
         "saved_fraction": round(
             info.get("health_saved_fraction", 0.0),
@@ -57,7 +100,14 @@ def compare(
     q_file=None,
     output_dir="results",
     n_step=5,
+    view_mode="full",
 ):
+    if view_mode not in ("full", "local", "local_no_window", "full_window"):
+        raise ValueError("Unsupported view mode: {}".format(view_mode))
+    if view_mode != "full" and q_file is None:
+        raise ValueError("--q-file is required for non-full view modes")
+    config.VIEW_MODE = view_mode
+
     if q_file:
         q_files = [q_file]
     else:
@@ -107,7 +157,10 @@ def compare(
             epsilon=config.EPSILON_END,
             seed=training_seed,
         )
-        agent.load(q_file)
+        agent.load(
+            q_file,
+            expected_view_mode=config.VIEW_MODE,
+        )
         agent.epsilon = 0.0
 
         for fire_seed in fire_seeds:
@@ -130,6 +183,8 @@ def compare(
                 "fire_seed",
                 "training_seed",
                 "n_step",
+                "view_mode",
+                "local_view_radius",
                 "policy",
                 "score",
                 "saved_fraction",
@@ -139,6 +194,7 @@ def compare(
         writer.writeheader()
         for row in summaries:
             row["n_step"] = n_step
+            row["view_mode"] = view_mode
         writer.writerows(summaries)
 
     with open(trace_path, "w", newline="", encoding="utf-8") as output:
@@ -148,9 +204,18 @@ def compare(
                 "fire_seed",
                 "training_seed",
                 "n_step",
+                "view_mode",
                 "policy",
                 "step",
+                "local_view_radius",
+                "agent_row",
+                "agent_col",
+                "remainder",
+                "state_key",
+                "valid_actions",
                 "action",
+                "best_actions",
+                "q_values",
                 "bucket_units",
                 "score_to_date",
             ],
@@ -158,6 +223,7 @@ def compare(
         writer.writeheader()
         for row in traces:
             row["n_step"] = n_step
+            row["view_mode"] = view_mode
         writer.writerows(traces)
 
     return summary_path, trace_path
@@ -170,6 +236,11 @@ def parse_args():
     parser.add_argument("--q-file")
     parser.add_argument("--output-dir", default="results")
     parser.add_argument("--n-step", type=int, default=5)
+    parser.add_argument(
+        "--view-mode",
+        choices=("full", "local", "local_no_window", "full_window"),
+        default="full",
+    )
     return parser.parse_args()
 
 
@@ -181,6 +252,7 @@ if __name__ == "__main__":
         args.q_file,
         args.output_dir,
         args.n_step,
+        args.view_mode,
     )
     print("Wrote", summary_path)
     print("Wrote", trace_path)

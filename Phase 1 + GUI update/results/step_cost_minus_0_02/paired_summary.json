@@ -1,0 +1,16 @@
+{
+  "comparison": "step_cost_-0.02_minus_baseline_0",
+  "delta_mean_saved": -0.0005443200000000093,
+  "delta_mean_saved_ci_high": 0.011118689374052282,
+  "delta_mean_saved_ci_low": -0.0122073293740523,
+  "delta_mean_score": -0.07084932000000208,
+  "delta_mean_score_ci_high": 1.4452915582984636,
+  "delta_mean_score_ci_low": -1.5869901982984675,
+  "delta_mean_steps": 0.18679999999999913,
+  "delta_mean_steps_ci_high": 1.0916392574150167,
+  "delta_mean_steps_ci_low": -0.7180392574150185,
+  "delta_reversal_rate": -0.014150669951487149,
+  "delta_reversal_rate_ci_high": 0.0009428670585411893,
+  "delta_reversal_rate_ci_low": -0.029244206961515487,
+  "training_seeds": 10
+}

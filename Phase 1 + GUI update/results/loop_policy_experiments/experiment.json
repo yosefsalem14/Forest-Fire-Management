@@ -1,0 +1,24 @@
+{
+  "algorithm": "n_step_sarsa",
+  "alpha": 0.1,
+  "epsilon_decay": 0.9995,
+  "gamma": 0.9,
+  "map_seed": 2024,
+  "n_step": 50,
+  "reversal_definition": "Adjacent actions are a reversal when both are moves and the second is the opposite direction.",
+  "step_cost": -0.1,
+  "step_cost_models_evaluated_with_original_reward": true,
+  "test_episode_count": 500,
+  "test_fire_seeds": [
+    1000,
+    1499
+  ],
+  "training_episodes_per_model": 10000,
+  "training_seeds": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ]
+}

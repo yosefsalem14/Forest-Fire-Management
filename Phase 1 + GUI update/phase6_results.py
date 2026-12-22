@@ -6,6 +6,9 @@ import config
 from evaluate import evaluate_q_file
 
 
+T_CRITICAL_95_DF_9 = 2.262
+
+
 def main():
     os.makedirs("results", exist_ok=True)
     per_seed_path = os.path.join(
@@ -102,6 +105,10 @@ def main():
         full["mean_saved"] - local["mean_saved"]
         for full, local in zip(full_rows, local_rows)
     ]
+    if len(paired) != 10:
+        raise ValueError(
+            "The Phase 6 confidence interval requires 10 matched training seeds."
+        )
     difference_mean = statistics.mean(paired)
     difference_se = (
         statistics.stdev(paired) / (len(paired) ** 0.5)
@@ -114,8 +121,14 @@ def main():
         "mean_saved_difference": round(difference_mean, 6),
         "difference_sd": round(statistics.stdev(paired), 6),
         "difference_se": round(difference_se, 6),
-        "ci_low": round(difference_mean - 1.96 * difference_se, 6),
-        "ci_high": round(difference_mean + 1.96 * difference_se, 6),
+        "ci_low": round(
+            difference_mean - T_CRITICAL_95_DF_9 * difference_se,
+            6,
+        ),
+        "ci_high": round(
+            difference_mean + T_CRITICAL_95_DF_9 * difference_se,
+            6,
+        ),
     }
 
     fieldnames = [

@@ -1,16 +1,21 @@
 import types
 import random
+import os
+import tempfile
 import unittest
 from unittest.mock import patch
 
 import config
 from agents import TabularAgent
 from env import ForestFireEnv
+from plane_agent import PlaneTabularAgent
+from plane_env import PLANE_ACTION_TO_ID, PLANE_ACTIONS, PlaneFireEnv
 from renderer import (
     BRIDGE_COLOR,
     HEALTHY_FOREST_COLOR,
     TILE_SIZE,
     GRID_PADDING,
+    GridRenderer,
     WATER_COLOR,
     action_for_click,
     action_for_key,
@@ -20,6 +25,8 @@ from renderer import (
     flame_color,
     forest_color,
     health_bar_color,
+    plane_state_summary,
+    action_names,
     tile_color,
     tile_from_click,
     water_units_needed,
@@ -67,6 +74,41 @@ class ForestGridRendererTests(unittest.TestCase):
 
 
 class PureHelperTests(unittest.TestCase):
+    def test_plane_default_q_file_matches_grid_and_movement_speed(self):
+        renderer = object.__new__(GridRenderer)
+        expected = {
+            (6, 0.5): (
+                "phase8_plane_6x6_30k_m05",
+                "plane_n5_a0.1_m0.5_seed0_q.json",
+            ),
+            (6, 1.0): (
+                "phase8_plane_6x6_60k_m1",
+                "plane_n5_a0.1_m1_seed1_q.json",
+            ),
+            (8, 0.5): (
+                "phase8_plane_8x8_60k_20maps_m05",
+                "plane_n5_a0.1_m0.5_seed0_q.json",
+            ),
+            (8, 1.0): (
+                "phase8_plane_8x8_120k_20maps_m1",
+                "plane_n5_a0.1_m1_seed2_q.json",
+            ),
+        }
+        for (size, tick_cost), path_parts in expected.items():
+            with self.subTest(size=size, tick_cost=tick_cost):
+                renderer.env = PlaneFireEnv(
+                    size=size,
+                    movement_tick_cost=tick_cost,
+                )
+                self.assertEqual(
+                    os.path.normcase(renderer._default_q_file()),
+                    os.path.normcase(os.path.join(
+                        os.path.dirname(os.path.dirname(__file__)),
+                        "results",
+                        *path_parts,
+                    )),
+                )
+
     def test_auto_action_uses_trained_agent(self):
         env = make_env()
         agent = TabularAgent(
@@ -111,6 +153,67 @@ class PureHelperTests(unittest.TestCase):
 
         self.assertIn(action, valid_actions)
         self.assertNotEqual(action, config.ACTION_TO_ID["MOVE_E"])
+
+    def test_plane_auto_action_supports_random_rule_and_tabular_policies(self):
+        env = PlaneFireEnv(
+            seed=config.DEFAULT_MAP_SEED,
+            fixed_layout=True,
+            fixed_fire=True,
+            movement_tick_cost=1.0,
+        )
+        env.reset(seed=config.DEFAULT_MAP_SEED)
+        valid = env.get_valid_actions()
+
+        self.assertIn(
+            auto_action(env, None, random.Random(0), policy="random"),
+            valid,
+        )
+        self.assertIn(
+            auto_action(env, None, random.Random(0), policy="rule"),
+            valid,
+        )
+
+        agent = PlaneTabularAgent(
+            algorithm="n_step_sarsa",
+            epsilon=0.0,
+            seed=0,
+            observation_mode="full_map",
+        )
+        chosen = valid[-1]
+        agent.values(agent.state_for(env))[chosen] = 10.0
+        self.assertEqual(
+            auto_action(env, agent, random.Random(0)),
+            chosen,
+        )
+
+    def test_plane_controls_and_state_summary_cover_plane_actions(self):
+        env = PlaneFireEnv(
+            seed=config.DEFAULT_MAP_SEED,
+            fixed_layout=True,
+            fixed_fire=True,
+            movement_tick_cost=1.0,
+        )
+        env.reset(seed=config.DEFAULT_MAP_SEED)
+        self.assertEqual(action_names(env), PLANE_ACTIONS)
+        self.assertEqual(action_for_key("space", plane=True), "DROP")
+        self.assertEqual(action_for_key("x", plane=True), "WAIT")
+        self.assertEqual(action_for_key("d", plane=True), "MOVE_E")
+
+        env.agent_pos = (5, 4)
+        env.bucket_units = 3
+        self.assertEqual(
+            action_for_click(env, env.agent_pos),
+            PLANE_ACTION_TO_ID["DROP"],
+        )
+        self.assertEqual(
+            action_for_click(env, (5, 3)),
+            PLANE_ACTION_TO_ID["MOVE_W"],
+        )
+
+        summary = plane_state_summary(env.get_state())
+        self.assertIn("tank 3/6", summary)
+        self.assertIn("plus", summary)
+        self.assertIn("half-tick 0", summary)
 
     def test_flame_and_health_bar_colors(self):
         self.assertEqual(flame_color(0), "#FBBF24")
@@ -284,6 +387,105 @@ class WindowTests(unittest.TestCase):
         self.gui.reset_episode(replay=True)
         self.assertEqual(self.snapshot(), start)
         self.assertEqual(self.gui.history, [])
+
+    def test_vehicle_switch_exposes_plane_controls_and_policies(self):
+        self.assertEqual(self.gui.movement_tick_cost.get(), "1.0")
+        self.gui.vehicle_mode.set("Plane")
+        self.gui.on_vehicle_changed()
+
+        self.assertIsInstance(self.gui.env, PlaneFireEnv)
+        self.assertEqual(
+            self.gui.policy_combo["values"],
+            (
+                "Random",
+                "Rule policy (full-map vision)",
+                "Plane SARSA agent",
+            ),
+        )
+        self.assertEqual(
+            self.gui.policy.get(),
+            "Rule policy (full-map vision)",
+        )
+        self.assertIn("full-map vision", self.gui.policy_status.get())
+        self.assertEqual(
+            self.gui.movement_tick_cost.get(),
+            "0.5",
+        )
+        self.assertEqual(
+            self.gui._action_id_for_name("DROP"),
+            PLANE_ACTION_TO_ID["DROP"],
+        )
+        plane_agent = PlaneTabularAgent(
+            algorithm="n_step_sarsa",
+            epsilon=0.0,
+            seed=0,
+            grid_size=self.gui.env.size,
+            movement_tick_cost=0.5,
+        )
+        state = self.gui.env.get_state()
+        plane_agent.values(state)[self.gui.env.get_valid_actions()[0]] = 1.0
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            q_path = os.path.join(temporary_directory, "plane_q.json")
+            plane_agent.save(q_path)
+            self.gui.q_file.set(q_path)
+            self.gui.policy.set("Plane SARSA agent")
+            self.assertIsInstance(self.gui._policy_agent, PlaneTabularAgent)
+            self.assertIn("plane_q.json loaded", self.gui.policy_status.get())
+            self.assertIn("summary observations", self.gui.policy_status.get())
+
+        plane_start = self.gui.env.agent_pos
+        self.gui.take_action_by_name("MOVE_E")
+        self.assertEqual(self.gui.total_ticks, 0.5)
+        self.gui.undo()
+        self.assertEqual(self.gui.env.agent_pos, plane_start)
+        self.assertEqual(self.gui.total_ticks, 0.0)
+        self.assertEqual(self.gui.env.action_counts["MOVE_E"], 0)
+
+    def test_plane_speed_change_switches_default_q_table(self):
+        self.gui.vehicle_mode.set("Plane")
+        self.gui.on_vehicle_changed()
+
+        with (
+            patch.object(self.gui, "load_q_file") as load_q_file,
+            patch.object(self.gui, "_cancel_auto"),
+            patch.object(self.gui, "reset_episode"),
+        ):
+            self.gui.policy.set("Plane SARSA agent")
+            self.gui.q_file.set(self.gui._default_q_file())
+            self.gui._policy_agent = types.SimpleNamespace(
+                movement_tick_cost=0.5
+            )
+            load_q_file.reset_mock()
+            self.gui.movement_tick_cost.set("1.0")
+            self.gui.on_movement_tick_changed()
+
+        self.assertIn("phase8_plane_6x6_60k_m1", self.gui.q_file.get())
+        load_q_file.assert_called_once()
+
+        self.gui.vehicle_mode.set("Firefighter")
+        self.gui.on_vehicle_changed()
+        self.assertIsInstance(self.gui.env, ForestFireEnv)
+        self.assertEqual(self.gui.movement_tick_cost.get(), "1.0")
+        self.gui.vehicle_mode.set("Plane")
+        self.gui.on_vehicle_changed()
+        self.assertIsInstance(self.gui.env, PlaneFireEnv)
+        self.assertEqual(self.gui.env.movement_tick_cost, 1.0)
+
+    def test_grid_size_switches_to_8x8_and_uses_phase7_default_table(self):
+        self.gui.policy.set("Full trained agent")
+        original_agent = self.gui._policy_agent
+        self.assertIsInstance(original_agent, TabularAgent)
+
+        self.gui.grid_size.set("8")
+        self.gui.on_grid_size_changed()
+
+        self.assertEqual(self.gui.env.size, 8)
+        self.assertFalse(self.gui.env.fixed_layout)
+        self.assertIn("8x8", self.gui.q_file.get())
+        self.assertTrue(os.path.exists(self.gui.q_file.get()))
+        self.assertIsNot(self.gui._policy_agent, original_agent)
+        self.assertIsInstance(self.gui._policy_agent, TabularAgent)
+        self.assertIn("phase7_n50_seed0_q.json", self.gui.policy_status.get())
 
     def test_click_acts_and_auto_play_finishes(self):
         row, col = self.env.agent_pos

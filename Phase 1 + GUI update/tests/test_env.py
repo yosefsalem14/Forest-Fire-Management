@@ -106,6 +106,42 @@ class ForestFireEnvTests(unittest.TestCase):
         )
         self.assertEqual(self.env._terrain_at((2, 2)), BRIDGE)
 
+    def test_reset_supports_a_randomized_forest_start(self):
+        start = (4, 4)
+        self.env.reset(
+            seed=config.DEFAULT_MAP_SEED,
+            fire_seed=123,
+            agent_start=start,
+        )
+
+        self.assertEqual(self.env.agent_pos, start)
+        self.assertNotEqual(next(iter(self.env.fire_tiles)), start)
+        self.assertEqual(self.env._terrain_at(start), FOREST)
+        self.assertTrue(self.env.get_valid_actions())
+
+    def test_reset_rejects_non_forest_agent_start(self):
+        with self.assertRaisesRegex(ValueError, "Agent start must be a forest tile"):
+            self.env.reset(
+                seed=config.DEFAULT_MAP_SEED,
+                fire_seed=123,
+                agent_start=(2, 2),
+            )
+
+    def test_reset_rejects_agent_start_at_fixed_fire(self):
+        fixed_fire_env = ForestFireEnv(
+            seed=config.DEFAULT_MAP_SEED,
+            fixed_layout=True,
+            fixed_fire=True,
+        )
+        with self.assertRaisesRegex(
+            ValueError,
+            "Fixed fire position cannot equal agent start",
+        ):
+            fixed_fire_env.reset(
+                seed=config.DEFAULT_MAP_SEED,
+                agent_start=config.FIXED_FIRE_POSITION,
+            )
+
     def test_seeded_maps_have_more_than_two_sources_and_valid_bridges(self):
         for seed in range(100, 120):
             env = ForestFireEnv(seed=seed, fixed_fire=True)
@@ -126,6 +162,95 @@ class ForestFireEnvTests(unittest.TestCase):
                 self.assertFalse(
                     env._has_three_connected_water_tiles(env.water_sources)
                 )
+
+    def test_eight_by_eight_randomized_map_and_start(self):
+        env = ForestFireEnv(seed=5000, fixed_layout=False, size=8)
+        env.reset(seed=5000, fire_seed=1500)
+        start = env.get_valid_agent_starts()[0]
+        env.reset(seed=5000, fire_seed=1500, agent_start=start)
+
+        self.assertEqual(env.size, 8)
+        self.assertEqual(len(env._terrain), 64)
+        self.assertEqual(env.agent_pos, start)
+        self.assertIn(len(env.water_sources), range(8, 13))
+        bridges = [
+            pos
+            for pos, terrain in env._terrain.items()
+            if terrain == BRIDGE
+        ]
+        self.assertLessEqual(len(bridges), 1)
+        if bridges:
+            self.assertTrue(env._bridge_has_three_water_sources(bridges[0]))
+            self.assertTrue(env._bridge_approaches_are_clear(bridges[0]))
+        fire_pos = next(iter(env.fire_tiles))
+        self.assertNotEqual(fire_pos, env.agent_pos)
+        self.assertNotIn(fire_pos, env.water_sources)
+        self.assertEqual(env._terrain_at(fire_pos), BURNING)
+        self.assertTrue(env.get_valid_actions())
+
+    def test_eight_by_eight_random_seed_does_not_use_fixed_six_by_six_map(self):
+        env = ForestFireEnv(
+            seed=config.DEFAULT_MAP_SEED,
+            fixed_layout=False,
+            size=8,
+        )
+        env.reset(seed=config.DEFAULT_MAP_SEED, fire_seed=1500)
+
+        self.assertIn(len(env.water_sources), range(8, 13))
+        self.assertNotEqual(
+            set(env.water_sources),
+            {(2, 1), (2, 3), (2, 4), (0, 4), (5, 1)},
+        )
+
+    def test_eight_by_eight_seed_pool_has_valid_random_water_bridges_and_fires(self):
+        layouts = set()
+        bridge_count = 0
+        fire_positions = set()
+        for map_seed in range(5000, 5020):
+            env = ForestFireEnv(
+                seed=map_seed,
+                fixed_layout=False,
+                size=8,
+            )
+            env.reset(seed=map_seed, fire_seed=1500)
+            bridge_positions = tuple(
+                sorted(
+                    pos
+                    for pos, terrain in env._terrain.items()
+                    if terrain == BRIDGE
+                )
+            )
+            layouts.add(
+                (tuple(sorted(env.water_sources)), bridge_positions)
+            )
+            self.assertIn(len(env.water_sources), range(8, 13))
+            self.assertLessEqual(len(bridge_positions), 1)
+            if bridge_positions:
+                bridge_count += 1
+                self.assertTrue(
+                    env._bridge_has_three_water_sources(bridge_positions[0])
+                )
+                self.assertTrue(
+                    env._bridge_approaches_are_clear(bridge_positions[0])
+                )
+
+            for fire_seed in (1500, 1501):
+                env.reset(seed=map_seed, fire_seed=fire_seed)
+                fire_pos = next(iter(env.fire_tiles))
+                self.assertNotEqual(fire_pos, env.agent_pos)
+                self.assertNotIn(fire_pos, env.water_sources)
+                self.assertNotIn(fire_pos, bridge_positions)
+                self.assertTrue(env.in_bounds(fire_pos))
+                fire_positions.add((map_seed, fire_pos))
+
+        self.assertEqual(len(layouts), 20)
+        self.assertGreater(bridge_count, 0)
+        self.assertLess(bridge_count, 20)
+        self.assertGreater(len(fire_positions), 20)
+
+    def test_grid_size_must_be_at_least_six(self):
+        with self.assertRaisesRegex(ValueError, "at least 6"):
+            ForestFireEnv(size=5)
 
     def test_agent_cannot_enter_fire_or_water(self):
         valid = set(self.env.get_valid_actions())

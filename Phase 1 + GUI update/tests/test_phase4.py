@@ -221,6 +221,33 @@ class PhaseFourAgentTests(unittest.TestCase):
         self.assertEqual(rows[0]["episode"], "0")
         self.assertIn("saved_fraction", rows[0])
 
+    def test_training_can_randomize_maps_and_forest_starts(self):
+        map_seeds = (2025, 2026)
+        with tempfile.TemporaryDirectory() as directory:
+            csv_path, _ = train(
+                algorithm="q_learning",
+                episodes=2,
+                alpha=0.1,
+                gamma=0.95,
+                epsilon_decay=0.999,
+                n_step=1,
+                training_seed=3,
+                output_dir=directory,
+                run_name="randomized_training_test",
+                map_seeds=map_seeds,
+                random_agent_start=True,
+            )
+            with open(csv_path, "r", newline="", encoding="utf-8") as source:
+                rows = list(csv.DictReader(source))
+
+        self.assertEqual(len(rows), 2)
+        for row in rows:
+            self.assertIn(int(row["map_seed"]), map_seeds)
+            self.assertGreaterEqual(int(row["agent_row"]), 0)
+            self.assertLess(int(row["agent_row"]), config.GRID_SIZE)
+            self.assertGreaterEqual(int(row["agent_col"]), 0)
+            self.assertLess(int(row["agent_col"]), config.GRID_SIZE)
+
     def test_q_learning_save_does_not_record_unused_n_step(self):
         agent = TabularAgent(
             algorithm="q_learning",

@@ -8,11 +8,24 @@ from env import ForestFireEnv
 from state import small_from_full, small_state
 
 
-def play_training_episode(env, agent, fire_seed, episode_number):
-    env.reset(
-        seed=config.TRAINED_MAP_SEEDS[0],
-        fire_seed=fire_seed,
+def play_training_episode(
+    env,
+    agent,
+    fire_seed,
+    episode_number,
+    map_seed=None,
+    agent_start=None,
+    record_map_context=False,
+):
+    map_seed = (
+        config.TRAINED_MAP_SEEDS[0] if map_seed is None else map_seed
     )
+    env.reset(
+        seed=map_seed,
+        fire_seed=fire_seed,
+        agent_start=agent_start,
+    )
+    episode_agent_start = env.agent_pos
     state = small_state(env)
     agent.reset_episode()
     episode_score = 0.0
@@ -55,7 +68,7 @@ def play_training_episode(env, agent, fire_seed, episode_number):
 
     agent.decay_epsilon()
     saved_fraction = info.get("health_saved_fraction", 0.0)
-    return {
+    row = {
         "episode": episode_number,
         "fire_seed": fire_seed,
         "score": episode_score,
@@ -64,6 +77,13 @@ def play_training_episode(env, agent, fire_seed, episode_number):
         "epsilon": agent.epsilon,
         "states_seen_episode": len(visited_states),
     }
+    if record_map_context:
+        row.update({
+            "map_seed": map_seed,
+            "agent_row": episode_agent_start[0],
+            "agent_col": episode_agent_start[1],
+        })
+    return row
 
 
 def train(
@@ -77,14 +97,34 @@ def train(
     output_dir="results",
     run_name=None,
     backend="dict",
+    map_seeds=None,
+    random_agent_start=False,
+    grid_size=None,
 ):
     env = ForestFireEnv(
         seed=config.TRAINED_MAP_SEEDS[0],
         fixed_layout=True,
         fixed_fire=False,
+        size=grid_size,
     )
     if backend != "dict":
         raise ValueError("Only the dict backend is supported")
+    map_seeds = tuple(
+        config.TRAINED_MAP_SEEDS if map_seeds is None else map_seeds
+    )
+    if not map_seeds:
+        raise ValueError("At least one training map seed is required")
+    map_rng = random.Random(training_seed + 7013)
+    starts_by_map = {}
+    if random_agent_start:
+        for map_seed in map_seeds:
+            env.reset(seed=map_seed, fire_seed=map_seed)
+            starts_by_map[map_seed] = env.get_valid_agent_starts()
+            if not starts_by_map[map_seed]:
+                raise ValueError(
+                    "Map seed {} has no valid agent starts".format(map_seed)
+                )
+
     agent = TabularAgent(
         algorithm=algorithm,
         alpha=alpha,
@@ -116,7 +156,11 @@ def train(
                 "steps",
                 "epsilon",
                 "states_seen_episode",
-            ],
+            ] + (
+                ["map_seed", "agent_row", "agent_col"]
+                if len(map_seeds) > 1 or random_agent_start
+                else []
+            ),
         )
         writer.writeheader()
 
@@ -129,11 +173,22 @@ def train(
             fire_seed = pool[
                 episode_number % len(pool)
             ]
+            map_seed = map_rng.choice(map_seeds)
+            agent_start = (
+                map_rng.choice(starts_by_map[map_seed])
+                if random_agent_start
+                else None
+            )
             row = play_training_episode(
                 env,
                 agent,
                 fire_seed,
                 episode_number,
+                map_seed=map_seed,
+                agent_start=agent_start,
+                record_map_context=(
+                    len(map_seeds) > 1 or random_agent_start
+                ),
             )
             writer.writerow(row)
 

@@ -1,2 +1,2 @@
 comparison,seed_count,mean_saved_difference,difference_sd,difference_se,ci_low,ci_high
-full_minus_local_no_window_5x5,10,0.06994,0.027319,0.008639,0.053007,0.086872
+full_minus_local_no_window_5x5,10,0.06994,0.027319,0.008639,0.050398,0.089481

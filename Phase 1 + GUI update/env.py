@@ -25,8 +25,10 @@ class FireTile:
 class ForestFireEnv:
     """Small grid environment for the forest-fire final project."""
 
-    def __init__(self, seed=None, fixed_layout=True, fixed_fire=False):
-        self.size = config.GRID_SIZE
+    def __init__(self, seed=None, fixed_layout=True, fixed_fire=False, size=None):
+        self.size = config.GRID_SIZE if size is None else size
+        if not isinstance(self.size, int) or self.size < 6:
+            raise ValueError("Grid size must be an integer of at least 6")
         self.fixed_layout = fixed_layout
         self.fixed_fire = fixed_fire
         self.map_seed = config.DEFAULT_MAP_SEED if seed is None else seed
@@ -46,7 +48,7 @@ class ForestFireEnv:
         self._remembered_terrain = {}
         self._remembered_source_units = {}
 
-    def reset(self, seed=None, fire_seed=None):
+    def reset(self, seed=None, fire_seed=None, agent_start=None):
         if seed is not None:
             self.map_seed = seed
             if fire_seed is None:
@@ -62,6 +64,14 @@ class ForestFireEnv:
         self.done = False
         self._build_layout(self.map_seed)
         self._reset_local_memory()
+        self.agent_pos = (
+            config.FIXED_AGENT_POSITION if agent_start is None else agent_start
+        )
+        if (
+            not self._in_bounds(self.agent_pos)
+            or self._terrain_at(self.agent_pos) != FOREST
+        ):
+            raise ValueError("Agent start must be a forest tile")
 
         forest_cells = [
             pos
@@ -70,18 +80,19 @@ class ForestFireEnv:
         ]
         if self.fixed_fire:
             fire_pos = config.FIXED_FIRE_POSITION
+            if fire_pos == self.agent_pos:
+                raise ValueError("Fixed fire position cannot equal agent start")
         else:
             candidates = [
                 pos
                 for pos in forest_cells
-                if pos != config.FIXED_AGENT_POSITION
+                if pos != self.agent_pos
             ]
             fire_pos = self.fire_rng.choice(candidates)
 
         self.fire_tiles = {fire_pos}
         self._terrain[fire_pos] = BURNING
         self._fire_data = {fire_pos: FireTile()}
-        self.agent_pos = config.FIXED_AGENT_POSITION
         self.starting_forest_health = sum(
             config.INITIAL_FOREST_HEALTH
             for terrain in self._terrain.values()
@@ -141,7 +152,11 @@ class ForestFireEnv:
         )
 
     def _build_layout(self, map_seed):
-        if map_seed == config.DEFAULT_MAP_SEED:
+        if (
+            self.fixed_layout
+            and self.size == config.GRID_SIZE
+            and map_seed == config.DEFAULT_MAP_SEED
+        ):
             self._set_terrain_layout(
                 ((2, 1), (2, 3), (2, 4), (0, 4), (5, 1)),
                 (2, 2),
@@ -149,7 +164,7 @@ class ForestFireEnv:
             return
 
         map_rng = random.Random(map_seed)
-        source_count = map_rng.randint(3, 6)
+        source_count = map_rng.randint(*self._water_source_count_range())
         use_bridge = map_rng.choice((True, False))
         for _ in range(100):
             bridge_pos = None
@@ -198,6 +213,20 @@ class ForestFireEnv:
                 return
 
         raise ValueError("Could not generate a connected forest map")
+
+    def _water_source_count_range(self):
+        configured_range = config.RANDOM_WATER_SOURCE_COUNT_RANGES.get(
+            self.size
+        )
+        if configured_range is not None:
+            return configured_range
+        area_scale = (self.size / config.GRID_SIZE) ** 2
+        minimum = max(3, int(math.floor(3 * area_scale + 0.5)))
+        maximum = max(
+            minimum,
+            int(math.floor(6 * area_scale + 0.5)),
+        )
+        return minimum, maximum
 
     def _set_terrain_layout(self, water_tiles, bridge_pos):
         self._terrain = {
@@ -420,6 +449,13 @@ class ForestFireEnv:
 
     def terrain_at(self, pos):
         return self._terrain_at(pos)
+
+    def get_valid_agent_starts(self):
+        return tuple(
+            pos
+            for pos, terrain in self._terrain.items()
+            if terrain in (FOREST, BURNING)
+        )
 
     def _reachable_cells_from(self, start):
         reachable = {start}

@@ -1,7 +1,7 @@
 """Interactive Tk grid for the forest-fire environment.
 
 Board: trees, flames (size and colour show the fire's stage), health bars,
-water-source levels and the firefighter with its bucket.
+water-source levels and the selected firefighter or plane.
 Panel: live status, D-pad action buttons, undo, auto-play, move log and the
 episode (seed) controls.  Everything also works from the keyboard.
 
@@ -15,7 +15,16 @@ import os
 
 import config
 from agents import TabularAgent
-from env import BRIDGE, BURNING, BURNT, EXTINGUISHED, WATER
+from env import BRIDGE, BURNING, BURNT, EXTINGUISHED, WATER, ForestFireEnv
+from plane_agent import PlaneTabularAgent
+from plane_env import (
+    PLANE_ACTIONS,
+    PLANE_ACTION_TO_ID,
+    PLANE_MOVE_DELTAS,
+    PlaneFireEnv,
+)
+from plane_policies import plane_rule_agent, random_plane_agent
+from policies import rule_agent
 from state import small_state
 
 
@@ -39,6 +48,9 @@ HINT_MOVE = "#FACC15"
 HINT_DROP = "#2563EB"
 HINT_FILL = "#FFFFFF"
 FIRE_BORDER = "#DC2626"
+
+PLANE_FULL_VISION_POLICY = "Rule policy (full-map vision)"
+PLANE_SARSA_POLICY = "Plane SARSA agent"
 
 MOVE_KEYS = {
     "Up": "MOVE_N", "w": "MOVE_N",
@@ -86,8 +98,19 @@ def _repeated_loop_targets(recent_positions):
     return targets
 
 
-def auto_action(env, agent, rng, recent_positions=()):
+def auto_action(env, agent, rng, recent_positions=(), policy="trained"):
     valid_actions = tuple(sorted(env.get_valid_actions()))
+    if isinstance(env, PlaneFireEnv):
+        if policy == "rule":
+            return plane_rule_agent(env, env.get_state())
+        if policy == "random" or agent is None:
+            return random_plane_agent(env, rng)
+        return agent.greedy(agent.state_for(env), valid_actions)
+
+    if policy == "rule":
+        return rule_agent(env, small_state(env))
+    if policy == "random":
+        return rng.choice(valid_actions)
     if agent is None:
         return rng.choice(valid_actions)
 
@@ -203,9 +226,23 @@ def water_units_needed(stage):
     return 0
 
 
-def action_for_key(keysym, shift=False):
+def action_names(env):
+    return PLANE_ACTIONS if isinstance(env, PlaneFireEnv) else config.ACTIONS
+
+
+def action_for_key(keysym, shift=False, plane=False):
     """Map a Tk keysym to an action name, or None."""
     key = keysym if len(keysym) > 1 else keysym.lower()
+    if plane:
+        if key in MOVE_KEYS:
+            return MOVE_KEYS[key]
+        if key == "space":
+            return "DROP"
+        if key == "f":
+            return "FILL"
+        if key == "x":
+            return "WAIT"
+        return None
     if shift and key in SHIFT_DROP_KEYS:
         return SHIFT_DROP_KEYS[key]
     if key in MOVE_KEYS:
@@ -230,16 +267,28 @@ def tile_from_click(x, y, size=None):
 
 
 def action_for_click(env, pos):
-    """Action id for clicking tile pos next to the firefighter, else None.
+    """Action id for a valid click target, else None.
 
-    A burning neighbour means DROP, a walkable neighbour means MOVE and a
-    neighbouring water source means FILL.  Only currently valid actions count.
+    Firefighters can drop on or move to a neighbour and fill from a nearby
+    source. Planes move to adjacent tiles and act on their current tile.
+    Only currently valid actions count.
     """
     if pos is None or env.done:
         return None
     valid = set(env.get_valid_actions())
     row, col = env.agent_pos
     delta = (pos[0] - row, pos[1] - col)
+    if isinstance(env, PlaneFireEnv):
+        if delta == (0, 0):
+            for name in ("DROP", "FILL", "WAIT"):
+                action_id = PLANE_ACTION_TO_ID[name]
+                if action_id in valid:
+                    return action_id
+            return None
+        for action_id, step in enumerate(PLANE_MOVE_DELTAS):
+            if step == delta and action_id in valid:
+                return action_id
+        return None
     for deltas in (config.DROP_DELTAS, config.MOVE_DELTAS):
         for name, step in deltas.items():
             if step == delta and config.ACTION_TO_ID[name] in valid:
@@ -253,7 +302,7 @@ def action_for_click(env, pos):
     return None
 
 
-def episode_summary(env, total_reward):
+def episode_summary(env, total_reward, ticks_elapsed=None, water_used=None):
     """Numbers shown on the finished-episode card."""
     saved = env.health_left() / max(1, env.starting_forest_health)
     return {
@@ -261,7 +310,45 @@ def episode_summary(env, total_reward):
         "saved_percent": round(100 * saved),
         "return": total_reward,
         "actions": env.actions_taken,
+        "ticks": (
+            getattr(env, "ticks_elapsed", 0.0)
+            if ticks_elapsed is None
+            else ticks_elapsed
+        ),
+        "water_used": (
+            getattr(env, "water_used", 0)
+            if water_used is None
+            else water_used
+        ),
     }
+
+
+def plane_state_summary(state):
+    directions = ("N", "E", "S", "W", "here", "none")
+    distances = ("0", "1", "2", "3+")
+    fire_counts = ("0", "1", "2-3", "4-6", "7+")
+    plus_counts = ("0", "1", "2", "3+")
+    mature_counts = ("0", "1", "2+")
+    water_distance = "none" if state[4] == 4 else distances[state[4]]
+    fire_distance = "none" if state[2] == 4 else distances[state[2]]
+    return (
+        "State: tank {}/6 | fire {}, d{} | source {}, d{}, level {} | "
+        "plus {} burning/{} mature | fires {} | centre {}, spread {} | "
+        "half-tick {}".format(
+            state[0],
+            directions[state[1]],
+            fire_distance,
+            directions[state[3]],
+            water_distance,
+            state[5],
+            plus_counts[state[6]],
+            mature_counts[state[7]],
+            fire_counts[state[8]],
+            directions[state[9]],
+            distances[state[10]],
+            state[11],
+        )
+    )
 
 
 def pick_font_family(root):
@@ -274,8 +361,9 @@ def pick_font_family(root):
     return tkfont.nametofont("TkDefaultFont").actual("family")
 
 
-def action_label(action_id):
-    return config.ACTIONS[action_id].replace("_", " ").title()
+def action_label(action_id, actions=None):
+    actions = config.ACTIONS if actions is None else actions
+    return actions[action_id].replace("_", " ").title()
 
 
 # --------------------------------------------------------------------------
@@ -290,9 +378,16 @@ class GridRenderer:
         self.tk = tk
         self.ttk = ttk
         self.env = env
+        self._plane_movement_tick_cost = (
+            env.movement_tick_cost
+            if isinstance(env, PlaneFireEnv)
+            else 0.5
+        )
         self.current_seed = env.map_seed
         self.current_fire_seed = None
         self.total_reward = 0.0
+        self.total_ticks = 0.0
+        self.total_water_used = 0
         self.last_action = None
         self.history = []
         self.log_lines = []
@@ -300,9 +395,14 @@ class GridRenderer:
         self._auto_rng = random.Random()
         self._auto_position_history = []
         self._policy_agent = None
+        self._updating_controls = False
 
         self.root = tk.Tk()
-        self.root.title("Forest Fire Management")
+        self.root.title(
+            "Forest Fire Management - {}".format(
+                "Plane" if isinstance(self.env, PlaneFireEnv) else "Firefighter"
+            )
+        )
         self.root.resizable(False, False)
 
         family = pick_font_family(self.root)
@@ -331,11 +431,11 @@ class GridRenderer:
         )
         self.canvas.pack()
         self.canvas.bind("<Button-1>", self.on_canvas_click)
-        key_help = ttk.Label(
-            board, text=KEY_HELP, wraplength=side, justify="center",
+        self.key_help = ttk.Label(
+            board, text=self._key_help_text(), wraplength=side, justify="center",
             foreground="#4B5563",
         )
-        key_help.pack(pady=(6, 0))
+        self.key_help.pack(pady=(6, 0))
 
         panel = ttk.Frame(main)
         panel.grid(row=0, column=1, padx=(14, 0), sticky="n")
@@ -343,9 +443,13 @@ class GridRenderer:
         # status
         status = ttk.LabelFrame(panel, text="Status", padding=8)
         status.pack(fill="x")
-        ttk.Label(status, text="Bucket").grid(row=0, column=0, sticky="w")
+        self.bucket_label = ttk.Label(
+            status,
+            text="Tank" if isinstance(self.env, PlaneFireEnv) else "Bucket",
+        )
+        self.bucket_label.grid(row=0, column=0, sticky="w")
         self.bucket_canvas = tk.Canvas(
-            status, width=190, height=24, highlightthickness=0
+            status, width=270, height=24, highlightthickness=0
         )
         self.bucket_canvas.grid(row=0, column=1, sticky="w", padx=6)
         ttk.Label(status, text="Forest left").grid(row=1, column=0, sticky="w")
@@ -361,11 +465,19 @@ class GridRenderer:
         ttk.Label(status, textvariable=self.info_text, justify="left").grid(
             row=2, column=0, columnspan=3, sticky="w", pady=(4, 0)
         )
+        self.state_text = tk.StringVar()
+        ttk.Label(
+            status,
+            textvariable=self.state_text,
+            justify="left",
+            wraplength=430,
+            foreground="#4B5563",
+        ).grid(row=3, column=0, columnspan=3, sticky="w", pady=(3, 0))
         self.result_text = tk.StringVar()
         ttk.Label(
             status, textvariable=self.result_text, foreground="#15803D",
             font=self.bold,
-        ).grid(row=3, column=0, columnspan=3, sticky="w")
+        ).grid(row=4, column=0, columnspan=3, sticky="w")
 
         # actions
         actions = ttk.LabelFrame(panel, text="Actions", padding=8)
@@ -378,33 +490,49 @@ class GridRenderer:
         ttk.Label(move_pad, text="Move", foreground="#4B5563").grid(
             row=0, column=0, columnspan=3
         )
-        ttk.Label(drop_pad, text="Drop water", foreground="#4B5563").grid(
-            row=0, column=0, columnspan=3
+        self.drop_label = ttk.Label(
+            drop_pad,
+            text=(
+                "Drop plus"
+                if isinstance(self.env, PlaneFireEnv)
+                else "Drop water"
+            ),
+            foreground="#4B5563",
         )
+        self.drop_label.grid(row=0, column=0, columnspan=3)
         pad_layout = (
             ("N", "\u25B2", 1, 1), ("W", "\u25C0", 2, 0),
             ("E", "\u25B6", 2, 2), ("S", "\u25BC", 3, 1),
         )
         for letter, glyph, row, col in pad_layout:
-            for frame, prefix in ((move_pad, "MOVE_"), (drop_pad, "DROP_")):
-                action_id = config.ACTION_TO_ID[prefix + letter]
+            for frame, action_name in (
+                (move_pad, "MOVE_" + letter),
+                (drop_pad, "DROP_" + letter),
+            ):
                 button = ttk.Button(
                     frame, text=glyph, width=4, takefocus=False,
-                    command=lambda a=action_id: self.take_action(a),
+                    command=lambda name=action_name: self.take_action_by_name(name),
                 )
                 button.grid(row=row, column=col, padx=1, pady=1)
-                self.action_buttons[action_id] = button
+                self.action_buttons[action_name] = button
+        self.action_buttons["DROP"] = ttk.Button(
+            drop_pad,
+            text="DROP +",
+            width=7,
+            takefocus=False,
+            command=lambda: self.take_action_by_name("DROP"),
+        )
+        self.action_buttons["DROP"].grid(row=2, column=1, padx=1, pady=1)
         wide = ttk.Frame(actions)
         wide.grid(row=1, column=0, columnspan=2, pady=(8, 0), sticky="ew")
         for column, name in enumerate(("FILL", "WAIT")):
-            action_id = config.ACTION_TO_ID[name]
             button = ttk.Button(
                 wide, text=name.title(), takefocus=False,
-                command=lambda a=action_id: self.take_action(a),
+                command=lambda action_name=name: self.take_action_by_name(action_name),
             )
             button.grid(row=0, column=column, padx=2, sticky="ew")
             wide.columnconfigure(column, weight=1)
-            self.action_buttons[action_id] = button
+            self.action_buttons[name] = button
 
         # tools
         tools = ttk.Frame(panel)
@@ -446,17 +574,39 @@ class GridRenderer:
             pady=(8, 0),
         )
         ttk.Label(policy_box, text="Policy").grid(row=0, column=0, sticky="w")
-        self.policy = tk.StringVar(value="Random")
-        ttk.Combobox(
+        is_plane = isinstance(self.env, PlaneFireEnv)
+        self.policy = tk.StringVar(
+            value=PLANE_FULL_VISION_POLICY if is_plane else "Random"
+        )
+        policy_values = (
+            ("Random", PLANE_FULL_VISION_POLICY, PLANE_SARSA_POLICY)
+            if is_plane
+            else (
+                "Random",
+                "Rule policy",
+                "Full trained agent",
+                "Local trained agent",
+            )
+        )
+        self.policy_combo = ttk.Combobox(
             policy_box,
             textvariable=self.policy,
-            values=("Random", "Full trained agent", "Local trained agent"),
+            values=policy_values,
             state="readonly",
-            width=19,
-        ).grid(row=0, column=1, padx=4, sticky="w")
+            width=21,
+        )
+        self.policy_combo.grid(row=0, column=1, padx=4, sticky="w")
         self.policy_box = policy_box
-        self.policy_mode = tk.StringVar(value="full")
-        self.policy_status = tk.StringVar(value="Random policy")
+        self.policy_mode = tk.StringVar(
+            value="plane" if isinstance(self.env, PlaneFireEnv) else "full"
+        )
+        self.policy_status = tk.StringVar(
+            value=(
+                "Plane rule policy (full-map vision)"
+                if is_plane
+                else "Random policy"
+            )
+        )
         ttk.Label(
             policy_box,
             textvariable=self.policy_status,
@@ -472,11 +622,7 @@ class GridRenderer:
             pady=(4, 0),
         )
         self.q_file = tk.StringVar(
-            value=os.path.join(
-                os.path.dirname(__file__),
-                "results",
-                "n_step_sarsa_n50_full_10k_seed0_q.json",
-            )
+            value=self._default_q_file()
         )
         ttk.Entry(q_box, textvariable=self.q_file, width=30).grid(
             row=0,
@@ -560,15 +706,65 @@ class GridRenderer:
             setup, text="Hints", variable=self.show_hints, takefocus=False,
             command=self.refresh,
         ).grid(row=2, column=2, sticky="w")
+        ttk.Label(setup, text="Mode").grid(row=3, column=0, sticky="w")
+        self.vehicle_mode = tk.StringVar(
+            value="Plane" if isinstance(self.env, PlaneFireEnv) else "Firefighter"
+        )
+        self.vehicle_mode_box = ttk.Combobox(
+            setup,
+            textvariable=self.vehicle_mode,
+            values=("Firefighter", "Plane"),
+            state="readonly",
+            width=12,
+        )
+        self.vehicle_mode_box.grid(row=3, column=1, padx=4, sticky="w")
+        self.vehicle_mode_box.bind(
+            "<<ComboboxSelected>>", self.on_vehicle_changed
+        )
+        ttk.Label(setup, text="Move ticks").grid(row=4, column=0, sticky="w")
+        self.movement_tick_cost = tk.StringVar(
+            value=str(
+                self.env.movement_tick_cost
+                if isinstance(self.env, PlaneFireEnv)
+                else 1.0
+            )
+        )
+        self.movement_tick_box = ttk.Combobox(
+            setup,
+            textvariable=self.movement_tick_cost,
+            values=("0.5", "1.0"),
+            state="readonly",
+            width=12,
+        )
+        self.movement_tick_box.grid(row=4, column=1, padx=4, sticky="w")
+        self.movement_tick_box.bind(
+            "<<ComboboxSelected>>", self.on_movement_tick_changed
+        )
+        if not isinstance(self.env, PlaneFireEnv):
+            self.movement_tick_box.configure(state="disabled")
+
+        ttk.Label(setup, text="Grid size").grid(row=5, column=0, sticky="w")
+        self.grid_size = tk.StringVar(value=str(self.env.size))
+        self.grid_size_box = ttk.Combobox(
+            setup,
+            textvariable=self.grid_size,
+            values=("6", "8"),
+            state="readonly",
+            width=12,
+        )
+        self.grid_size_box.grid(row=5, column=1, padx=4, sticky="w")
+        self.grid_size_box.bind(
+            "<<ComboboxSelected>>", self.on_grid_size_changed
+        )
 
         # legend (under the board)
         legend = ttk.LabelFrame(board, text="Legend", padding=6)
-        legend.pack(fill="x", pady=(8, 0), before=key_help)
+        legend.pack(fill="x", pady=(8, 0), before=self.key_help)
         items = (
             ("Forest", HEALTHY_FOREST_COLOR), ("Young fire", flame_color(20)),
             ("Mature fire", flame_color(85)), ("Extinguished", EXTINGUISHED_COLOR),
             ("Burnt", "#000000"), ("Water source", WATER_COLOR),
-            ("Bridge", BRIDGE_COLOR), ("Firefighter", AGENT_COLOR),
+            ("Bridge", BRIDGE_COLOR), ("Agent", AGENT_COLOR),
         )
         for index, (label, color) in enumerate(items):
             cell = ttk.Frame(legend)
@@ -586,6 +782,54 @@ class GridRenderer:
             foreground="#6B7280", wraplength=500, justify="left",
         ).grid(row=2, column=0, columnspan=4, sticky="w", pady=(4, 0))
 
+    def _default_q_file(self):
+        if isinstance(self.env, PlaneFireEnv):
+            is_half_tick = self.env.movement_tick_cost == 0.5
+            speed_suffix = "m05" if is_half_tick else "m1"
+            training_budget = "30k" if is_half_tick else "60k"
+            if self.env.size == 8:
+                if is_half_tick:
+                    directory = "phase8_plane_8x8_60k_20maps_m05"
+                    training_seed = 0
+                else:
+                    directory = "phase8_plane_8x8_120k_20maps_m1"
+                    training_seed = 2
+            else:
+                directory = "phase8_plane_6x6_{}_{}".format(
+                    training_budget,
+                    speed_suffix,
+                )
+                training_seed = 0 if is_half_tick else 1
+            return os.path.join(
+                os.path.dirname(__file__),
+                "results",
+                directory,
+                "plane_n5_a0.1_m{}_seed{}_q.json".format(
+                    format(self.env.movement_tick_cost, "g"),
+                    training_seed,
+                ),
+            )
+        if self.env.size == 8:
+            return os.path.join(
+                os.path.dirname(__file__),
+                "results",
+                "phase7_training_8x8_water8_12_30k",
+                "phase7_n50_seed0_q.json",
+            )
+        return os.path.join(
+            os.path.dirname(__file__),
+            "results",
+            "n_step_sarsa_n50_full_10k_seed0_q.json",
+        )
+
+    def _key_help_text(self):
+        if isinstance(self.env, PlaneFireEnv):
+            return (
+                "Arrows / WASD move   Space drop on plus   F fill   X wait   "
+                "U undo   R new episode   P auto-play"
+            )
+        return KEY_HELP
+
     def _bind_keys(self):
         self.root.bind("<Key>", self.on_key)
 
@@ -601,6 +845,195 @@ class GridRenderer:
             else "normal"
         )
         self.seed_entry.configure(state=state)
+
+    def on_grid_size_changed(self, event=None):
+        selected_size = int(self.grid_size.get())
+        if selected_size == self.env.size:
+            return
+
+        selected_policy = self.policy.get()
+        self._cancel_auto()
+        fixed_layout = (
+            selected_size == 6
+            and self.env.fixed_layout
+        )
+        if isinstance(self.env, PlaneFireEnv):
+            self.env = PlaneFireEnv(
+                seed=self.current_seed,
+                fixed_layout=fixed_layout,
+                fixed_fire=not self.random_fire.get(),
+                size=selected_size,
+                movement_tick_cost=float(self.movement_tick_cost.get()),
+            )
+        else:
+            self.env = ForestFireEnv(
+                seed=self.current_seed,
+                fixed_layout=fixed_layout,
+                fixed_fire=not self.random_fire.get(),
+                size=selected_size,
+            )
+
+        side = self.env.size * TILE_SIZE + GRID_PADDING * 2
+        self.canvas.configure(width=side, height=side)
+        self.key_help.configure(text=self._key_help_text(), wraplength=side)
+        self.grid_size.set(str(selected_size))
+        self.q_file.set(self._default_q_file())
+        self._policy_agent = None
+
+        if isinstance(self.env, PlaneFireEnv):
+            self.policy_mode.set("plane")
+            if selected_policy == PLANE_SARSA_POLICY:
+                self.load_q_file()
+            else:
+                self.policy_status.set(
+                    "Random plane policy"
+                    if selected_policy == "Random"
+                    else "Plane rule policy (full-map vision)"
+                )
+        else:
+            if selected_size == 8 and selected_policy == "Local trained agent":
+                selected_policy = "Full trained agent"
+                self._updating_controls = True
+                self.policy.set(selected_policy)
+                self._updating_controls = False
+
+            if selected_policy == "Full trained agent":
+                config.VIEW_MODE = "full"
+                self.policy_mode.set("full")
+                self.load_q_file()
+            elif selected_policy == "Local trained agent":
+                config.VIEW_MODE = "local_no_window"
+                self.policy_mode.set("local_no_window")
+                self.q_file.set(
+                    os.path.join(
+                        os.path.dirname(__file__),
+                        "results",
+                        "n_step_sarsa_n50_local_no_window_5x5_10k_seed0_q.json",
+                    )
+                )
+                self.load_q_file()
+            else:
+                config.VIEW_MODE = "full"
+                self.policy_mode.set("full")
+                self.policy_status.set(
+                    "Rule policy"
+                    if selected_policy == "Rule policy"
+                    else "Random policy"
+                )
+        self.reset_episode(replay=True)
+
+    def on_vehicle_changed(self, event=None):
+        selected_mode = self.vehicle_mode.get()
+        if (selected_mode == "Plane") == isinstance(self.env, PlaneFireEnv):
+            return
+
+        self._cancel_auto()
+        size = self.env.size
+        fixed_layout = self.env.fixed_layout
+        if selected_mode == "Plane":
+            tick_cost = self._plane_movement_tick_cost
+            self.movement_tick_cost.set(str(tick_cost))
+            self.env = PlaneFireEnv(
+                seed=self.current_seed,
+                fixed_layout=fixed_layout,
+                fixed_fire=not self.random_fire.get(),
+                size=size,
+                movement_tick_cost=tick_cost,
+            )
+            policy_values = (
+                "Random",
+                PLANE_FULL_VISION_POLICY,
+                PLANE_SARSA_POLICY,
+            )
+        else:
+            self._plane_movement_tick_cost = self.env.movement_tick_cost
+            self.movement_tick_cost.set("1.0")
+            self.env = ForestFireEnv(
+                seed=self.current_seed,
+                fixed_layout=fixed_layout,
+                fixed_fire=not self.random_fire.get(),
+                size=size,
+            )
+            policy_values = (
+                "Random",
+                "Rule policy",
+                "Full trained agent",
+                "Local trained agent",
+            )
+
+        side = self.env.size * TILE_SIZE + GRID_PADDING * 2
+        self.canvas.configure(width=side, height=side)
+        self.key_help.configure(text=self._key_help_text(), wraplength=side)
+        self.bucket_label.configure(
+            text="Tank" if isinstance(self.env, PlaneFireEnv) else "Bucket"
+        )
+        self.root.title(
+            "Forest Fire Management - {}".format(selected_mode)
+        )
+        self.drop_label.configure(
+            text="Drop plus" if isinstance(self.env, PlaneFireEnv) else "Drop water"
+        )
+        self.vehicle_mode.set(selected_mode)
+        self.movement_tick_box.configure(
+            state="readonly" if isinstance(self.env, PlaneFireEnv) else "disabled"
+        )
+        self.policy_combo.configure(values=policy_values)
+        self.q_file.set(self._default_q_file())
+        self._updating_controls = True
+        self.policy.set(
+            PLANE_FULL_VISION_POLICY
+            if isinstance(self.env, PlaneFireEnv)
+            else "Random"
+        )
+        self._updating_controls = False
+        self._policy_agent = None
+        self.policy_status.set(
+            "Plane rule policy (full-map vision)"
+            if isinstance(self.env, PlaneFireEnv)
+            else "Random policy"
+        )
+        if isinstance(self.env, PlaneFireEnv):
+            self.policy_mode.set("plane")
+        else:
+            config.VIEW_MODE = "full"
+            self.policy_mode.set("full")
+        self.reset_episode(replay=True)
+
+    def on_movement_tick_changed(self, event=None):
+        if not isinstance(self.env, PlaneFireEnv):
+            return
+        tick_cost = float(self.movement_tick_cost.get())
+        if tick_cost == self.env.movement_tick_cost:
+            return
+        self._plane_movement_tick_cost = tick_cost
+        was_default_q_file = os.path.normcase(os.path.abspath(
+            self.q_file.get()
+        )) == os.path.normcase(os.path.abspath(self._default_q_file()))
+        self._cancel_auto()
+        self.env = PlaneFireEnv(
+            seed=self.current_seed,
+            fixed_layout=self.env.fixed_layout,
+            fixed_fire=not self.random_fire.get(),
+            size=self.env.size,
+            movement_tick_cost=tick_cost,
+        )
+        if was_default_q_file:
+            self.q_file.set(self._default_q_file())
+        if self.policy.get() == PLANE_SARSA_POLICY:
+            if was_default_q_file:
+                self.load_q_file()
+            elif self._policy_agent is not None:
+                status = "{} loaded".format(os.path.basename(self.q_file.get()))
+                if (
+                    self._policy_agent.movement_tick_cost is not None
+                    and tick_cost
+                    != self._policy_agent.movement_tick_cost
+                ):
+                    status += " (trained at {} tick/move)".format(
+                        self._policy_agent.movement_tick_cost
+                    )
+                self.policy_status.set(status)
+        self.reset_episode(replay=True)
 
     def _read_seed(self, text, label):
         try:
@@ -641,6 +1074,8 @@ class GridRenderer:
         self.current_seed = seed
         self.current_fire_seed = fire_seed
         self.total_reward = 0.0
+        self.total_ticks = 0.0
+        self.total_water_used = 0
         self.last_action = None
         self.history = []
         self.log_lines = [
@@ -649,44 +1084,88 @@ class GridRenderer:
         self.refresh()
 
     # ---- acting -------------------------------------------------------------
+    def _action_id_for_name(self, name):
+        try:
+            return action_names(self.env).index(name)
+        except ValueError:
+            return None
+
+    def take_action_by_name(self, name):
+        action_id = self._action_id_for_name(name)
+        if action_id is not None:
+            self.take_action(action_id)
+
     def take_action(self, action_id):
         env = self.env
         if env.done or action_id not in set(env.get_valid_actions()):
             return
+        name = action_names(env)[action_id]
         snapshot = (
             env.snapshot(), self.total_reward, self.last_action,
-            len(self.log_lines),
+            len(self.log_lines), self.total_ticks, self.total_water_used,
         )
         bucket_before = env.bucket_units
+        plane_drop_targets = (
+            env._burning_plus_targets()
+            if isinstance(env, PlaneFireEnv) and name == "DROP"
+            else ()
+        )
         _, reward, done, info = env.step(action_id)
         self.history.append(snapshot)
         if len(self.history) > UNDO_LIMIT:
             self.history.pop(0)
         self.total_reward += reward
-        self.last_action = "{} ({:+.2f})".format(action_label(action_id), reward)
+        if isinstance(env, PlaneFireEnv):
+            self.total_ticks = info["ticks_elapsed"]
+            self.total_water_used = info["water_used"]
+        else:
+            self.total_ticks += (
+                1.5
+                if name in config.MOVE_DELTAS and bucket_before > 0
+                else 1.0
+            )
+            if name.startswith("DROP_"):
+                self.total_water_used += 1
+        label = action_label(action_id, action_names(env))
+        self.last_action = "{} ({:+.2f})".format(label, reward)
 
-        name = config.ACTIONS[action_id]
         detail = ""
         if name == "FILL":
-            detail = "bucket {} -> {}".format(bucket_before, env.bucket_units)
+            detail = "water {} -> {}".format(bucket_before, env.bucket_units)
+        elif name == "DROP":
+            affected_tiles = min(
+                len(plane_drop_targets),
+                env.drop_action_units,
+            )
+            detail = "dropped on {} tile(s)".format(affected_tiles)
         elif name.startswith("DROP_"):
             dr, dc = config.DROP_DELTAS[name]
             target = (snapshot[0]["agent"][0] + dr, snapshot[0]["agent"][1] + dc)
             detail = "put out" if target not in env.fire_tiles else "hit, still burning"
+        elif name.startswith("MOVE_") and isinstance(env, PlaneFireEnv):
+            detail = "{} tick(s)".format(self.env.movement_tick_cost)
         elif name in config.MOVE_DELTAS and bucket_before > 0:
             detail = "loaded: slower"
         tag = "pos" if reward > 0.001 else "neg" if reward < -1.0 else ""
         self.log_lines.append((
             "{:>3} {:<8} {:+7.2f}  {}".format(
-                env.actions_taken, action_label(action_id), reward, detail
+                env.actions_taken, label, reward, detail
             ),
             tag,
         ))
         if done:
-            summary = episode_summary(env, self.total_reward)
+            summary = episode_summary(
+                env,
+                self.total_reward,
+                self.total_ticks,
+                self.total_water_used,
+            )
             self.log_lines.append((
-                "Done: {}% saved, return {:+.2f}".format(
-                    summary["saved_percent"], summary["return"]
+                "Done: {}% saved, {} actions, {:.1f} ticks, {} water".format(
+                    summary["saved_percent"],
+                    summary["actions"],
+                    summary["ticks"],
+                    summary["water_used"],
                 ),
                 "done",
             ))
@@ -697,10 +1176,12 @@ class GridRenderer:
         if not self.history:
             return
         self._cancel_auto()
-        snapshot, total, last, log_len = self.history.pop()
+        snapshot, total, last, log_len, ticks, water_used = self.history.pop()
         self.env.restore(snapshot)
         self._auto_position_history = [self.env.agent_pos]
         self.total_reward = total
+        self.total_ticks = ticks
+        self.total_water_used = water_used
         self.last_action = last
         del self.log_lines[log_len:]
         self.refresh()
@@ -721,9 +1202,13 @@ class GridRenderer:
             self.auto.set(not self.auto.get())
             self.toggle_auto()
         else:
-            name = action_for_key(key, shift)
+            name = action_for_key(
+                key,
+                shift,
+                plane=isinstance(self.env, PlaneFireEnv),
+            )
             if name is not None:
-                self.take_action(config.ACTION_TO_ID[name])
+                self.take_action_by_name(name)
 
     def on_canvas_click(self, event):
         self.canvas.focus_set()
@@ -741,25 +1226,45 @@ class GridRenderer:
             self.auto.set(False)
 
     def on_policy_changed(self, *_):
+        if self._updating_controls:
+            return
         selected = self.policy.get()
         self._cancel_auto()
-        if selected == "Random":
+        if isinstance(self.env, PlaneFireEnv):
+            self.policy_mode.set("plane")
+            if selected == "Random":
+                self._policy_agent = None
+                self.policy_status.set("Random plane policy")
+            elif selected == PLANE_FULL_VISION_POLICY:
+                self._policy_agent = None
+                self.policy_status.set(
+                    "Plane rule policy (full-map vision)"
+                )
+            else:
+                self.load_q_file()
+        elif selected == "Random":
             config.VIEW_MODE = "full"
             self._policy_agent = None
             self.policy_mode.set("full")
             self.policy_status.set("Random policy")
+        elif selected == "Rule policy":
+            config.VIEW_MODE = "full"
+            self._policy_agent = None
+            self.policy_mode.set("full")
+            self.policy_status.set("Rule policy")
         elif selected == "Full trained agent":
             config.VIEW_MODE = "full"
             self.policy_mode.set("full")
-            self.q_file.set(
-                os.path.join(
-                    os.path.dirname(__file__),
-                    "results",
-                    "n_step_sarsa_n50_full_10k_seed0_q.json",
-                )
-            )
+            self.q_file.set(self._default_q_file())
             self.load_q_file()
         else:
+            if self.env.size == 8:
+                config.VIEW_MODE = "full"
+                self.policy_mode.set("full")
+                self.q_file.set(self._default_q_file())
+                self.load_q_file()
+                self.reset_episode()
+                return
             config.VIEW_MODE = "local_no_window"
             self.policy_mode.set("local_no_window")
             self.q_file.set(
@@ -790,13 +1295,36 @@ class GridRenderer:
         mode = self.policy_mode.get()
         self._policy_agent = None
         try:
-            agent = TabularAgent(
-                algorithm="n_step_sarsa",
-                epsilon=0.0,
-                seed=0,
-            )
-            agent.load(path, expected_view_mode=mode)
-        except (OSError, ValueError, KeyError) as error:
+            if isinstance(self.env, PlaneFireEnv):
+                agent = PlaneTabularAgent(
+                    algorithm="n_step_sarsa",
+                    epsilon=0.0,
+                    seed=0,
+                )
+                payload = agent.load(
+                    path,
+                    expected_grid_size=self.env.size,
+                )
+                expected_actions = PLANE_ACTIONS
+            else:
+                agent = TabularAgent(
+                    algorithm="n_step_sarsa",
+                    epsilon=0.0,
+                    seed=0,
+                )
+                payload = agent.load(path, expected_view_mode=mode)
+                expected_actions = config.ACTIONS
+            if payload.get("algorithm") != "n_step_sarsa":
+                raise ValueError("This renderer expects an n-step SARSA Q-table")
+            if any(
+                len(values) != len(expected_actions)
+                for values in agent.q.values()
+            ):
+                raise ValueError(
+                    "Q-table action count does not match the selected vehicle"
+                )
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            self.policy_status.set("Q-table not loaded")
             messagebox.showerror(
                 "Could not load Q-table",
                 str(error),
@@ -805,9 +1333,25 @@ class GridRenderer:
             return
         agent.epsilon = 0.0
         self._policy_agent = agent
-        self.policy_status.set(
-            "{} loaded ({})".format(os.path.basename(path), mode)
-        )
+        status = "{} loaded".format(os.path.basename(path))
+        if isinstance(self.env, PlaneFireEnv):
+            observation_label = (
+                "full-map"
+                if agent.observation_mode == "full_map"
+                else "summary"
+            )
+            status += " ({} observations)".format(observation_label)
+            if (
+                self._policy_agent.movement_tick_cost is not None
+                and self.env.movement_tick_cost
+                != self._policy_agent.movement_tick_cost
+            ):
+                status += " (trained at {} tick/move)".format(
+                    self._policy_agent.movement_tick_cost
+                )
+        else:
+            status += " ({})".format(mode)
+        self.policy_status.set(status)
 
     def _cancel_auto(self, keep_flag=False):
         if self._auto_job is not None:
@@ -821,16 +1365,25 @@ class GridRenderer:
             self.auto.set(False)
             self._auto_job = None
             return
+        selected_policy = self.policy.get()
+        policy_kind = (
+            "random"
+            if selected_policy == "Random"
+            else "rule"
+            if selected_policy in ("Rule policy", PLANE_FULL_VISION_POLICY)
+            else "trained"
+        )
+        if policy_kind == "trained" and self._policy_agent is None:
+            self.auto.set(False)
+            self._auto_job = None
+            return
         self.take_action(
             auto_action(
                 self.env,
-                (
-                    self._policy_agent
-                    if self.policy.get() != "Random"
-                    else None
-                ),
+                self._policy_agent if policy_kind == "trained" else None,
                 self._auto_rng,
                 self._auto_position_history,
+                policy=policy_kind,
             )
         )
         self._auto_position_history.append(self.env.agent_pos)
@@ -1031,14 +1584,20 @@ class GridRenderer:
     def _draw_agent(self, box):
         x1, y1, x2, y2 = box
         cx, cy = (x1 + x2) / 2, y1 + 36
+        is_plane = isinstance(self.env, PlaneFireEnv)
         self.canvas.create_oval(
             cx - 16, cy - 16, cx + 16, cy + 16,
             fill=AGENT_COLOR, outline=AGENT_OUTLINE, width=3,
         )
         self.canvas.create_text(
-            cx, cy, text="A", fill=AGENT_OUTLINE, font=self.bold
+            cx, cy, text="P" if is_plane else "F",
+            fill=AGENT_OUTLINE, font=self.bold,
         )
-        capacity = config.BUCKET_CAPACITY_UNITS
+        capacity = getattr(
+            self.env,
+            "bucket_capacity_units",
+            config.BUCKET_CAPACITY_UNITS,
+        )
         for index in range(capacity):
             px = cx + (index - (capacity - 1) / 2) * 13
             filled = index < self.env.bucket_units
@@ -1052,6 +1611,17 @@ class GridRenderer:
         env = self.env
         row, col = env.agent_pos
         move, drop, fill = set(), set(), set()
+        if isinstance(env, PlaneFireEnv):
+            for action_id, (dr, dc) in enumerate(PLANE_MOVE_DELTAS):
+                if action_id in valid:
+                    move.add((row + dr, col + dc))
+            if PLANE_ACTION_TO_ID["DROP"] in valid:
+                drop.update(
+                    env._burning_plus_targets()[:env.drop_action_units]
+                )
+            if PLANE_ACTION_TO_ID["FILL"] in valid:
+                fill.add(env.agent_pos)
+            return move, drop, fill
         for name, (dr, dc) in config.MOVE_DELTAS.items():
             if config.ACTION_TO_ID[name] in valid:
                 move.add((row + dr, col + dc))
@@ -1067,7 +1637,11 @@ class GridRenderer:
     def _draw_bucket_pips(self):
         canvas = self.bucket_canvas
         canvas.delete("all")
-        capacity = config.BUCKET_CAPACITY_UNITS
+        capacity = getattr(
+            self.env,
+            "bucket_capacity_units",
+            config.BUCKET_CAPACITY_UNITS,
+        )
         for index in range(capacity):
             x = 2 + index * 28
             filled = index < self.env.bucket_units
@@ -1112,23 +1686,49 @@ class GridRenderer:
 
         self._draw_bucket_pips()
         if env.done:
-            summary = episode_summary(env, self.total_reward)
+            summary = episode_summary(
+                env,
+                self.total_reward,
+                self.total_ticks,
+                self.total_water_used,
+            )
             self.result_text.set(
-                "Fire out: {}% of the forest saved".format(summary["saved_percent"])
+                "Fire out: {}% saved in {:.1f} ticks; water used {}".format(
+                    summary["saved_percent"],
+                    summary["ticks"],
+                    summary["water_used"],
+                )
             )
         else:
             self.result_text.set("")
         left = env.health_left() / max(1, env.starting_forest_health) * 100
         self.health_bar["value"] = left
         self.health_text.set("{:.0f}%".format(left))
+        self.state_text.set(
+            plane_state_summary(env.get_state())
+            if isinstance(env, PlaneFireEnv)
+            else ""
+        )
         self.info_text.set(
-            "Burning: {}    Actions: {}    Return: {:+.2f}\n"
+            "Burning: {}    Actions: {}    Ticks: {:.1f}    Water used: {}\n"
+            "Return: {:+.2f}\n"
             "Map seed {}   Fire seed {}".format(
-                len(env.fire_tiles), env.actions_taken, self.total_reward,
-                self.current_seed, self.current_fire_seed,
+                len(env.fire_tiles),
+                env.actions_taken,
+                self.total_ticks,
+                self.total_water_used,
+                self.total_reward,
+                self.current_seed,
+                self.current_fire_seed,
             )
         )
-        for action_id, button in self.action_buttons.items():
+        for action_name, button in self.action_buttons.items():
+            action_id = self._action_id_for_name(action_name)
+            if action_id is None:
+                button.grid_remove()
+                continue
+            if not button.winfo_manager():
+                button.grid()
             button.configure(state="normal" if action_id in valid else "disabled")
         self.undo_button.configure(state="normal" if self.history else "disabled")
         self._render_log()
